@@ -8,6 +8,7 @@ __pycache__/
 generated.png
 .alfred_state/
 .local_services/
+logs/
 knock_listener/alfred_knock_listener.log
 knock_listener/alfred_knock_listener.lock
 

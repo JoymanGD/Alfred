@@ -1,4 +1,4 @@
-[Sat 11/07/2026  8:55:38.27] Starting Alfred
+[Sat 11/07/2026 17:31:15.28] Starting Alfred
 Running Python: C:\Users\Joyman\Desktop\Alfred\.venv\Scripts\python.exe
 [OLLAMA] Already running.
 [LLM] Using Ollama model: hf.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced:Q4_K_M
@@ -15,6 +15,7 @@ Running Python: C:\Users\Joyman\Desktop\Alfred\.venv\Scripts\python.exe
 [INPUT] Listening for remote chat and voice clients on 127.0.0.1:45771
 [START] Loading Decider...
 [ROUTER] Using cached Decider snapshot: C:\Users\Joyman\.cache\huggingface\hub\models--Mapika--decider-4b-GGUF\snapshots\b79f09d9ba7837f1b744295ea267b55d08e958ec
+[INPUT] Client connected from 127.0.0.1:57077
 [ROUTER] Decider ready: Mapika/decider-4b-GGUF, decider-4b-v2.1-Q4_K_M.gguf
 [START] Decider ready.
 [START] Loading Gemma 4...
@@ -26,51 +27,81 @@ Running Python: C:\Users\Joyman\Desktop\Alfred\.venv\Scripts\python.exe
 Downloading bytes:                                                                                 |  0.00B            
 Reconstructing (incomplete total...): |                                                   |  0.00B /  0.00B            [A
 
-Fetching 13 files:   0%|                                                                        | 0/13 [00:00<?, ?it/s][A[AFetching 13 files: 100%|#############################################################| 13/13 [00:00<00:00, 1857.15it/s]
+Fetching 13 files:   0%|                                                                        | 0/13 [00:00<?, ?it/s][A[AFetching 13 files: 100%|#############################################################| 13/13 [00:00<00:00, 2166.65it/s]
 Download complete:                                                                                 |  0.00B            
 Reconstruction complete: |                                                                |  0.00B /  0.00B            [AReconstruction complete: |                                                                |  0.00B /  0.00B            
 Download complete:                                                                                 |  0.00B            
-Loading weights:   0%|                                                                         | 0/313 [00:00<?, ?it/s]Loading weights:   1%|8                                                                | 4/313 [00:00<00:10, 29.09it/s]Loading weights:  80%|################################################5            | 249/313 [00:00<00:00, 1247.08it/s]Loading weights: 100%|#############################################################| 313/313 [00:00<00:00, 1133.57it/s]
-Loading weights:   0%|                                                                         | 0/527 [00:00<?, ?it/s]Loading weights:  45%|###########################2                                 | 235/527 [00:00<00:00, 2348.72it/s]Loading weights:  90%|######################################################7      | 473/527 [00:00<00:00, 2365.86it/s]Loading weights: 100%|#############################################################| 527/527 [00:00<00:00, 2278.27it/s]
+Loading weights:   0%|                                                                         | 0/313 [00:00<?, ?it/s]Loading weights:   1%|8                                                                | 4/313 [00:00<00:09, 34.04it/s]Loading weights:  89%|######################################################1      | 278/313 [00:00<00:00, 1498.00it/s]Loading weights: 100%|#############################################################| 313/313 [00:00<00:00, 1320.48it/s]
+Loading weights:   0%|                                                                         | 0/527 [00:00<?, ?it/s]Loading weights:  43%|##########################2                                  | 227/527 [00:00<00:00, 2243.65it/s]Loading weights:  86%|####################################################3        | 452/527 [00:00<00:00, 2164.87it/s]Loading weights: 100%|#############################################################| 527/527 [00:00<00:00, 2089.66it/s]
 [TTS] OmniVoice loaded.
 [TTS] Session voice locked.
 [START] OmniVoice and session voice ready.
 [START] Loading Document OCR...
-[32m[INFO] 2026-11-07 08:56:05,437 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
-[32m[INFO] 2026-11-07 08:56:05,585 [RapidOCR] download_file.py:60: File exists and is valid: C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx[0m
-[32m[INFO] 2026-11-07 08:56:05,586 [RapidOCR] main.py:63: Using C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx[0m
-[32m[INFO] 2026-11-07 08:56:05,631 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
-[32m[INFO] 2026-11-07 08:56:05,633 [RapidOCR] download_file.py:60: File exists and is valid: C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx[0m
-[32m[INFO] 2026-11-07 08:56:05,633 [RapidOCR] main.py:63: Using C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx[0m
-[32m[INFO] 2026-11-07 08:56:05,667 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
-[32m[INFO] 2026-11-07 08:56:05,678 [RapidOCR] download_file.py:60: File exists and is valid: C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx[0m
-[32m[INFO] 2026-11-07 08:56:05,679 [RapidOCR] main.py:63: Using C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx[0m
+[32m[INFO] 2026-11-07 17:31:27,327 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
+[32m[INFO] 2026-11-07 17:31:27,419 [RapidOCR] download_file.py:60: File exists and is valid: C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx[0m
+[32m[INFO] 2026-11-07 17:31:27,419 [RapidOCR] main.py:63: Using C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx[0m
+[32m[INFO] 2026-11-07 17:31:27,464 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
+[32m[INFO] 2026-11-07 17:31:27,465 [RapidOCR] download_file.py:60: File exists and is valid: C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx[0m
+[32m[INFO] 2026-11-07 17:31:27,465 [RapidOCR] main.py:63: Using C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx[0m
+[32m[INFO] 2026-11-07 17:31:27,502 [RapidOCR] base.py:23: Using engine_name: onnxruntime[0m
+[32m[INFO] 2026-11-07 17:31:27,513 [RapidOCR] download_file.py:60: File exists and is valid: C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx[0m
+[32m[INFO] 2026-11-07 17:31:27,514 [RapidOCR] main.py:63: Using C:\Users\Joyman\Desktop\Alfred\.venv\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx[0m
 [START] Document OCR ready.
 [LLM] Warming chat inference: hf.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced:Q4_K_M...
-[LLM] Chat inference warmed: load=0.007s, prefill=0.326s, decode=1.125s, output_tokens=100.
+[LLM] Chat inference warmed: load=0.007s, prefill=0.315s, decode=1.847s, output_tokens=154.
 [AGENT] Router started.
 [START] Core agent, TTS, and remote input server started.
-[INPUT] Client connected from 127.0.0.1:61988
-[VOICE] Decider source=self_talk; speech ignored: Вот бы узнать какая завтра погода
-[VOICE] Decider addressing=assistant for: Альфред, привет!
-[ROUTER] Decider route in 0.104s: intent=chat, tool=None, args={} for: Альфред, привет!
-[PERF] Routing=0.105s Planning=0.000s intent=chat tool=None
-[PERF] Main chat LLM replied in 5.365s
-[PERF] Ollama timings: load=0.009s, prefill=0.269s, decode=4.365s, input_tokens=546, output_tokens=381
-AI: Привет! Я здесь и готов помочь. Рассказывай, что у тебя на уме?
-[PERF] TTS synthesized 63 characters in 0.671s (device=cuda:0).
+[VOICE] Decider addressing=assistant for: Альфред, расскажи, что ты умеешь.
+[VOICE] Decider source=media; speech ignored: Thanks for watching!
+[MEMORY] Updated 1 long-term fact(s).
+[ROUTER] Decider route in 0.101s: intent=capabilities, tool=None, args={} for: Альфред, расскажи, что ты умеешь.
+[CAPABILITIES] Answered using current action catalog.
+AI: Я — Альфред, ваш персональный помощник на компьютере. Я умею работать с вашими файлами: могу находить их, создавать, переименовывать, удалять или даже упаковывать в архивы. Я также могу искать информацию в интернете, читать веб-страницы и открывать их в браузере. Помимо этого, я умею управлять приложениями, системой и мультимедиа. Я могу включать музыку, регулировать громкость, проверять информацию о компьютере и управлять буфером обмена. Если вам нужно, я могу анализировать то, что происходит на вашем экране, распознавать текст на изображениях или работать с текстовыми документами и PDF. Также я могу помогать с программированием и создавать для вас напоминания. Просто скажите, какая задача перед вами стоит, и я постараюсь помочь.
+[PERF] TTS synthesized 740 characters in 3.126s (device=cuda:0).
 [AUDIO] Raised Alfred session volume to 100%.
-[VOICE] Decider addressing=other_person for: Принеси кружку
-[VOICE] Decider addressing=assistant for: Включи свет!
-[ROUTER] Decider route in 0.112s: intent=unsupported_physical_action, tool=None, args={} for: Включи свет!
-AI: Я не могу выполнять физические действия: у меня нет тела или робота.
-[PERF] TTS synthesized 68 characters in 0.603s (device=cuda:0).
-[VOICE] Decider addressing=assistant for: Home
-[ROUTER] Decider route in 0.120s: intent=chat, tool=None, args={} for: Home
-[PERF] Routing=0.120s Planning=0.000s intent=chat tool=None
-[VOICE] Decider addressing=assistant for: Ну-ка, скажи чё-нибудь.
-[VOICE] Decider source=self_talk; speech ignored: Aşağıdır.
-[VOICE] Decider addressing=assistant for: A przecież czytamy
-[VOICE] Decider addressing=assistant for: Что ты делаешь?
-
-[CONSOLE] Received console close event 2. Stopping Alfred.
+[VOICE] Decider addressing=assistant for: Ты умеешь помнить?
+[ROUTER] Decider route in 0.117s: intent=capabilities, tool=None, args={} for: Ты умеешь помнить?
+[CAPABILITIES] Answered using current action catalog.
+AI: Да, я умею помнить. Я учитываю контекст нашей текущей беседы, чтобы понимать нить разговора, и у меня есть долгосрочная память. В ней я храню важные факты о вас, которые вы мне сообщаете, чтобы использовать их в будущем.
+[PERF] TTS synthesized 220 characters in 0.758s (device=cuda:0).
+[VOICE] Answer to Alfred's question accepted: Ты помнишь наш прошлый разговор о внедрении нескольких функциональностей?
+[MEMORY] Updated 1 long-term fact(s).
+[ROUTER] Decider route in 0.260s: intent=chat, tool=None, args={} for: Ты помнишь наш прошлый разговор о внедрении нескольких функциональностей?
+[PERF] Routing=0.260s Planning=0.000s intent=chat tool=None
+[PERF] Main chat LLM replied in 6.705s
+[PERF] Ollama timings: load=0.007s, prefill=0.561s, decode=5.148s, input_tokens=923, output_tokens=442
+AI: Да, я помню, что ваша текущая задача — внедрение нескольких функциональностей. Если вы хотите обсудить какую-то из них подробнее или перейти к следующему шагу, просто дайте мне знать.
+[PERF] TTS synthesized 183 characters in 0.525s (device=cuda:0).
+[VOICE] Decider addressing=assistant for: А пиши этот план.
+[ROUTER] Decider route in 0.160s: intent=planning, tool=plan, args={'action': 'create'} for: А пиши этот план.
+[PLAN] LLM planning completed in 15.412s for intent=planning
+[PLAN] planning: Identify the primary objective of the plan | Break down the objective into major milestones | Define specific actions for each milestone | Outline the sequence of execution
+[PERF] Routing=0.160s Planning=15.413s intent=planning tool=plan
+[ROUTER] Dispatching routed tool: plan for intent=planning
+[PERF] Tool plan handled request in 3.911s
+AI: Составил план для Write the plan. 1. Choose a book you enjoy. 2. Set a specific daily time. 3. Read for 10 minutes.
+[PERF] TTS synthesized 115 characters in 0.758s (device=cuda:0).
+[VOICE] Decider addressing=assistant for: отмена не нужен такой план
+[MEMORY] Updated 1 long-term fact(s).
+[ROUTER] Decider route in 0.154s: intent=planning, tool=plan, args={'action': 'clear'} for: отмена не нужен такой план
+[PLAN] Skipping LLM planning for intent=planning, query=None, args={'action': 'clear'}
+[PERF] Routing=0.154s Planning=0.000s intent=planning tool=plan
+[ROUTER] Dispatching routed tool: plan for intent=planning
+[PERF] Tool plan handled request in 0.001s
+AI: Очистил план.
+[PERF] TTS synthesized 13 characters in 0.526s (device=cuda:0).
+[VOICE] Incomplete speech ignored: Давай добавим, давай сделаем так, чтобы лагирование на каждую сессию сохранялось в отдельный файл.
+[VOICE] Decider source=self_talk; speech ignored: Давай немножко изменим функциональность логирования, чтобы логи сохранялись отдельные на каждую сессию.
+[VOICE] Incomplete speech ignored: ты сука это блять не селф ток на хуй кондон ты
+[VOICE] Incomplete speech ignored: You
+[VOICE] Decider addressing=assistant for: Альфред, сделай, чтобы логи сохранялись для каждой сессии отдельно в файлы.
+[MEMORY] Updated 1 long-term fact(s).
+AI: Подтвердите действие: передать Codex задачу на изменение проекта: Modify the system so that logs are saved for each session separately into individual files.. Выполнить?
+[PERF] TTS synthesized 169 characters in 0.718s (device=cuda:0).
+[VOICE] Answer to Alfred's question accepted: Да.
+[CODEX] Resolved executable from PATH: C:\nvm4w\nodejs\codex.CMD
+AI: Codex is now working on modifying the project to save logs for each session separately into individual files. I will let you know once it's finished!
+[PERF] TTS synthesized 149 characters in 0.917s (device=cuda:0).
+AI: Codex wait error: name 're' is not defined
+[PERF] TTS synthesized 42 characters in 0.632s (device=cuda:0).
+[CONTROL] Restarting Alfred core.

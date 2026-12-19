@@ -16,6 +16,7 @@ from alfred.config import load_config
 from alfred.conversation import ConversationMemory
 from alfred.input import DEFAULT_HOST, DEFAULT_PORT, LocalInputServer, RemoteInputClient, wait_for_chat_playback
 from alfred.listen import mic_listener
+from alfred.long_term_memory import LongTermMemory
 from alfred.runtime import (
     detect_language,
     ensure_ollama_running,
@@ -31,9 +32,10 @@ from alfred.decider import IntentDecider
 from alfred.addressing import VoiceAddressGate
 from alfred.extended_actions import OcrEngine
 from alfred.screen import analyze_screen_request
+from alfred.session_logging import open_session_log
 from alfred.startup import preload_components
 from alfred.tts import TTSConfig, create_tts_backend
-from alfred.vision import VisionConfig, analyze_vision_request
+from alfred.vision import VisionConfig, analyze_vision_request, capture_camera_shot
 
 
 class StreamTee:
@@ -55,12 +57,17 @@ class StreamTee:
 
 def configure_console_logging():
     log_path = os.getenv("ALFRED_LOG", "").strip()
-    if not log_path:
+    log_directory = os.getenv("ALFRED_LOG_DIR", "").strip()
+    if log_path:
+        log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+    elif log_directory:
+        log_path, log_file = open_session_log(log_directory)
+    else:
         return
 
-    log_file = open(log_path, "a", encoding="utf-8", buffering=1)
     sys.stdout = StreamTee(sys.stdout, log_file)
     sys.stderr = StreamTee(sys.stderr, log_file)
+    print(f"[LOG] Session log: {log_path}")
 
 
 configure_console_logging()
@@ -89,7 +96,12 @@ vision_ollama_chat = make_ollama_chat(
 )
 decider = IntentDecider(config.decider_model, config.decider_gguf_file, config.decider_n_ctx)
 services = ModelServices(config)
-conversation_memory = ConversationMemory(config.max_history_messages, normalize_memory_text)
+conversation_memory = ConversationMemory(
+    config.max_history_messages, normalize_memory_text,
+    config.conversation_memory_storage_path, ollama_chat,
+    config.max_conversation_sessions,
+)
+long_term_memory = LongTermMemory(config.memory_storage_path, config.max_long_term_facts)
 tts_backend = create_tts_backend(
     TTSConfig(
         device=config.tts_device,
@@ -121,12 +133,17 @@ agent_config = AgentConfig(
         width=config.camera_width,
         height=config.camera_height,
     ),
+    long_term_memory=long_term_memory,
 )
 tool_registry = build_tool_registry(agent_config)
 
 
 def generate_image_payload(prompt: str):
     return services.generate_image_payload(prompt)
+
+
+def edit_image_payload(prompt: str, source_path: str):
+    return services.edit_image_payload(prompt, source_path)
 
 
 def analyze_vision_payload(prompt: str):
@@ -157,12 +174,17 @@ def request_assistant_control(action: str, **payload):
 
 
 setattr(agent_config, "analyze_vision", analyze_vision_payload)
+setattr(agent_config, "capture_camera_image", lambda: capture_camera_shot(agent_config.vision_config))
 setattr(agent_config, "analyze_screen", analyze_screen_payload)
 setattr(agent_config, "restart_listener", request_listener_restart)
 setattr(agent_config, "assistant_control", request_assistant_control)
 
 
 def stop_alfred(exit_code: int = 0):
+    try:
+        conversation_memory.finalize()
+    except Exception as exc:
+        print(f"[MEMORY] Could not finalize conversation memory: {exc}")
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(exit_code)
@@ -389,6 +411,7 @@ def start_core(host: str, port: int):
             fetch_url,
             fetch_json,
             generate_image_payload,
+            edit_image_payload,
         ),
         daemon=True,
     ).start()

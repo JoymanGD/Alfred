@@ -6,6 +6,7 @@ Alfred is a local voice assistant for Windows. It combines speech recognition, a
 
 - Wake-word assistant with spoken replies
 - Local chat with Ollama
+- Two-level memory: permanent user facts plus compacted conversation summaries across sessions
 - Camera and screen inspection with a dedicated local vision model
 - Web search, weather, and current-information lookups
 - Local planning with reusable task lists
@@ -14,7 +15,7 @@ Alfred is a local voice assistant for Windows. It combines speech recognition, a
 - Play and control music in YouTube Music Web
 - Control Alfred itself: restart or shut it down by voice
 - Shut down or restart the whole computer by voice
-- Generate images with Z-Image-Turbo
+- Generate or transform existing images with Z-Image-Turbo
 - Automatic TTS language switching based on the detected reply language
 - One-step Windows setup with `setup_alfred.bat`
 - Lightweight background `knock listener` that can start Alfred on demand
@@ -26,11 +27,14 @@ Alfred is a local voice assistant for Windows. It combines speech recognition, a
 - Intent and action classification: `Mapika/decider-4b-GGUF`, `decider-4b-v2.1-Q4_K_M.gguf` via `decider-ai[gguf]`. Alfred loads it at startup and downloads it if needed (about 2.7 GB). It uses the Decider decision API, not Ollama chat. `setup.bat` builds CUDA support when `nvcc` is available.
 - Decider decides whether a message requests computer actions and selects the category for each step. Gemma 4 sees only the actions in that category, chooses a step, and receives its result before deciding again. The next step may use a different category. Wording is interpreted by the models; action selection does not search for command keywords in the user's message.
 - The action catalog is [`alfred/action_catalog.json`](alfred/action_catalog.json): 65 executable actions in 15 categories, including files, recoverable trash, documents and OCR, browser interaction, downloads, apps and windows, music and audio devices, network checks, reminders, clipboard, screen/camera, system information and Codex. Each action declares its arguments and confirmation policy. The executor validates paths, process IDs, URLs and operation names. Operations that may lose data or make broad changes require a separate confirmation naming the exact target; a different request cancels the pending action.
+- Questions about Alfred's abilities are answered from the current action catalog and registered tools. Alfred can delegate changes to his own project code to Codex after explicit confirmation; a question about this ability does not start Codex.
 - Main STT: `faster-whisper` with Whisper `small`
 - Knock listener STT: `faster-whisper` with Whisper `tiny` by default
 - VAD: `snakers4/silero-vad`
 - TTS: `OmniVoice`
 - Image generation: `Tongyi-MAI/Z-Image-Turbo`
+
+For image-to-image, ask Alfred to change an existing picture and provide its full local file path, select an area of the screen, or use a fresh camera frame. Alfred uses Decider to distinguish this from creating a new image, asks for the source when it is missing, and saves the result as a separate `edited-*.png` file. Image models remain lazy-loaded.
 
 The core loads Decider, Gemma 4, OmniVoice, and document OCR with a fixed session voice before it accepts chat or voice input. It also runs a short Gemma 4 chat inference after loading OmniVoice, so the first real reply does not pay for cold inference setup. Z-Image-Turbo loads only on the first image request, so that first image takes longer. The voice client loads Silero VAD and Whisper ASR before opening the microphone. Clients wait for the core's `ready` status; a loading error is shown to the client instead of opening chat or the microphone. Ollama keeps Gemma 4 resident until the core is stopped.
 
@@ -49,6 +53,10 @@ The configured endpoints can be changed with `ALFRED_VANE_URL` and `ALFRED_SEARX
 The catalog is deliberately finite: Alfred cannot carry out an operation simply because a model invents an action name. It can ask for clarification or explain that an operation is unavailable.
 
 Browser interaction uses an Alfred-managed Edge or Chrome window and profile. It cannot inspect tabs that were opened independently in the user's regular browser. Browser clicks, form filling and downloads ask for confirmation of the inspected element and page. Alfred's recoverable trash, text-edit undo records, browser profile and reminders are stored in `.alfred_state/` under the project. Direct file downloads run in the background; Alfred can report progress and announces completion or failure.
+
+Long-term user memory is also stored locally in `.alfred_state/long_term_memory.json`. Alfred extracts only durable, non-sensitive facts such as communication preferences and goals, updates corrected facts, and honors requests to forget them. Set `ALFRED_MEMORY_STORAGE_PATH` to change the file location or `ALFRED_MAX_LONG_TERM_FACTS` to change the default limit of 100 facts.
+
+Conversation memory is stored separately in `.alfred_state/conversation_memory.json`. Recent messages remain verbatim during the current session; completed turns are rolled into concise summaries, and relevant summaries from earlier sessions become context in future dialogues. Pending turns are saved before compaction so an interrupted process does not lose them. Set `ALFRED_CONVERSATION_MEMORY_PATH` to move the archive or `ALFRED_MAX_CONVERSATION_SESSIONS` to change the default limit of 100 sessions.
 
 The managed browser uses an installed Edge or Chrome executable; `ALFRED_BROWSER_EXECUTABLE` can point to another compatible browser path. The first browser request launches the controlled window. PDF extraction reads embedded text, while OCR handles text in local images. Reminders are kept on disk and announced while the Alfred core is running; overdue reminders are announced when the core starts again.
 

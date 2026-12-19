@@ -52,12 +52,16 @@
       "description": "Schedule, list and cancel local reminders and completion notifications.",
       "actions": ["create_reminder", "list_reminders", "cancel_reminder"]
     },
+    "scenarios": {
+      "description": "Save reusable ordered action sequences or run the scenario that semantically fits the current conversational context.",
+      "actions": ["create_scenario", "run_scenario"]
+    },
     "visual": {
       "description": "Inspect the current screen or camera through Alfred's vision tools.",
       "actions": ["inspect_screen", "inspect_camera"]
     },
     "development": {
-      "description": "Pass a coding task to the Codex CLI for work in Alfred's project.",
+      "description": "Pass a coding task to the Codex CLI to change Alfred's own project source code and functionality.",
       "actions": ["run_codex"]
     }
   },
@@ -98,7 +102,7 @@
     "write_clipboard": {"description": "Put text into the Windows clipboard, replacing its current contents.", "args": {"text": "text to copy"}, "confirmation": "always"},
     "inspect_screen": {"description": "Describe or answer a question about the current computer screen.", "args": {"question": "what to look for"}, "confirmation": "never"},
     "inspect_camera": {"description": "Describe or answer a question about the camera view.", "args": {"question": "what to look for"}, "confirmation": "never"},
-    "run_codex": {"description": "Ask Codex CLI to carry out a coding task in Alfred's project.", "args": {"task": "complete coding task"}, "confirmation": "always"},
+    "run_codex": {"description": "Ask Codex CLI to edit Alfred's own project code or add functionality; requires explicit user confirmation before starting, and Alfred restarts after Codex finishes.", "args": {"task": "complete coding task"}, "confirmation": "always"},
     "move_to_trash": {"description": "Move an exact file or folder to Alfred's recoverable trash.", "args": {"path": "absolute existing path"}, "confirmation": "always"},
     "list_trash": {"description": "List items in Alfred's recoverable trash with IDs and original paths.", "args": {}, "confirmation": "never"},
     "restore_trash": {"description": "Restore one item from Alfred's trash to its original path if vacant.", "args": {"item_id": "exact ID from list_trash"}, "confirmation": "always"},
@@ -126,6 +130,8 @@
     "local_network_info": {"description": "List local network interfaces and IP addresses without contacting the internet.", "args": {}, "confirmation": "never"},
     "create_reminder": {"description": "Schedule an exact local reminder that Alfred will announce.", "args": {"text": "reminder message", "at": "ISO local date/time or omit", "seconds_from_now": "positive number or omit"}, "confirmation": "never"},
     "list_reminders": {"description": "List pending local reminders with IDs and due times.", "args": {}, "confirmation": "never"},
-    "cancel_reminder": {"description": "Cancel one reminder using an exact ID from list_reminders.", "args": {"id": "exact reminder ID"}, "confirmation": "always"}
+    "cancel_reminder": {"description": "Cancel one reminder using an exact ID from list_reminders.", "args": {"id": "exact reminder ID"}, "confirmation": "always"},
+    "create_scenario": {"description": "Save a new named scenario as an ordered list of available actions and their arguments.", "args": {"name": "unique scenario name", "actions": "non-empty ordered array of objects with action and args"}, "confirmation": "never"},
+    "run_scenario": {"description": "Scan saved scenarios, semantically select the best fit from the current message and recent conversation, then run its actions in order.", "args": {}, "confirmation": "always"}
   }
 }

@@ -23,7 +23,8 @@ set "ALFRED_IMAGE_COMPILE=1"
 set "ALFRED_IMAGE_CPU_OFFLOAD=1"
 set "ALFRED_TTS_GAIN=2.8"
 set "ALFRED_TTS_VOICE_INSTRUCT=male, low pitch"
-set "ALFRED_LOG=%~dp0alfred_run.log"
+set "ALFRED_LOG="
+set "ALFRED_LOG_DIR=%~dp0logs"
 set "PYTHONUNBUFFERED=1"
 
 set "ALFRED_PYTHON=%~dp0.venv\Scripts\python.exe"
@@ -51,17 +52,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_searxng.
 echo Starting Alfred with model: %ALFRED_OLLAMA_MODEL%
 echo Camera and screen model: %ALFRED_VISION_MODEL%
 echo Running Python: %ALFRED_PYTHON%
-echo Log file: %ALFRED_LOG%
-echo [%date% %time%] Starting Alfred> "%ALFRED_LOG%"
+echo Session logs directory: %ALFRED_LOG_DIR%
 echo This is the Alfred core window. Use start_chat.bat or start_voice.bat for input.
 "%ALFRED_PYTHON%" -u alfred-bot.py --mode core
 set "ALFRED_EXIT=%errorlevel%"
 
 if not "%ALFRED_EXIT%"=="0" (
   echo Alfred exited with error code %ALFRED_EXIT%.
-  echo Check the log file: %ALFRED_LOG%
-  echo.
-  type "%ALFRED_LOG%"
+  echo Check the newest log file in: %ALFRED_LOG_DIR%
   pause
   exit /b %ALFRED_EXIT%
 )

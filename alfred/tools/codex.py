@@ -29,7 +29,7 @@ class CodexTool(Tool):
         query = (
             context.routed_query
             if context.routed_tool_name == self.name and context.routed_query
-            else self._extract_query(text)
+            else text.strip()
         )
         language = context.detect_language(text)
         if not query:
@@ -168,17 +168,6 @@ class CodexTool(Tool):
         candidates.append(local_app_data / "Programs" / "Microsoft VS Code" / "bin" / "codex.cmd")
 
         return candidates
-
-    def _extract_query(self, text: str) -> str:
-        patterns = [
-            r"^(?:ask|tell|request)\s+(?:codex)\s+to\s+(.+)$",
-            r"^(?:попроси|спроси|запроси)\s+(?:у\s+)?(?:кодекса|кодексу|кодекс)\s+(.+)$",
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, text, flags=re.IGNORECASE)
-            if match:
-                return match.group(1).strip(" ?!.,")
-        return text.strip(" ?!.,")
 
     def _build_codex_prompt(self, query: str, language: str) -> str:
         if language == "ru":

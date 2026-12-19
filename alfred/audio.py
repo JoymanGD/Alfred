@@ -1,4 +1,5 @@
 import os
+import uuid
 import re
 import ctypes
 import time
@@ -327,10 +328,11 @@ def speaker_loop(
 
         while not event_img.empty():
             img = event_img.get()
-            output_path = os.path.join(output_dir, "generated.png")
+            image_kind = "edited" if getattr(img, "name", "") == "edited.png" else "generated"
+            output_path = os.path.join(output_dir, f"{image_kind}-{uuid.uuid4().hex[:12]}.png")
             with open(output_path, "wb") as f:
                 f.write(img.read())
-            print("Saved generated image as generated.png")
+            print(f"[IMAGE] Saved image: {output_path}")
             try:
                 os.startfile(output_path)
                 print(f"[IMAGE] Opened generated image: {output_path}")

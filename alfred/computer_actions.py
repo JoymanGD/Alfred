@@ -24,6 +24,7 @@ from alfred.extended_actions import (AlfredTrash, TextUndoStore, control_window,
                                      select_audio_output)
 from alfred.reminders import ReminderService, parse_due_time
 from alfred.running_windows import list_running_windows
+from alfred.scenarios import create_scenario, normalize_scenario, run_scenario, select_scenario
 from alfred.tools.web import strip_html
 
 EXECUTABLE_EXTENSIONS = {".exe", ".com", ".bat", ".cmd", ".ps1", ".msi", ".vbs", ".js"}
@@ -94,15 +95,17 @@ class ComputerActionRunner:
         self.browser = ManagedBrowser(state_dir / "browser_profile")
         self.downloads = DownloadManager(event_out_queue)
         self.reminders = ReminderService(state_dir / "reminders.json", event_out_queue)
+        self.scenarios_dir = Path(base_dir) / "scenarios"
         self.ocr_engine = ocr_engine
 
     def wants_actions(self, context) -> bool:
         choice = context.decider.choose(
             {"recent_conversation": context.recent_history[-6:], "current_message": context.user_text},
-            "Does the current message ask Alfred to DO an operation using available computer capabilities, possibly with multiple steps? Classify meaning, not wording. Alfred has no body or robot: a request to move or handle physical objects is other. A question asking only for facts or ordinary conversation is other. An explicit request to search online is computer_actions.",
+            "Does the current message ask Alfred to operate on the computer, use the image model, or just answer? Classify the requested outcome, not isolated words. A path naming the source image does not turn image-to-image generation into file management.",
             {
                 "computer_actions": "Perform one or more operations with files, documents, browser, internet, windows, media, devices, reminders, clipboard, system, vision or Codex.",
-                "other": "Answer or discuss without performing an operation; includes ordinary factual questions, image generation and plan management.",
+                "image_model": "Create a new image or visually transform an existing image using the image-generation model. The source may be a local file, selected screen area, or camera frame.",
+                "other": "Answer or discuss without performing a computer operation; includes ordinary factual questions and plan management.",
             },
         )
         return choice == "computer_actions"
@@ -166,7 +169,7 @@ class ComputerActionRunner:
                     raise ValueError("Action arguments must be an object")
                 if any(item.get("action") == action and item.get("args") == args for item in observations):
                     raise ValueError("This exact action was already completed")
-                prepared = self._prepare(action, args)
+                prepared = self._prepare(action, args, context=context)
                 policy = confirmation_policy(action)
                 if policy == "always" or (policy == "conditional" and prepared.requires_confirmation):
                     prepared.steps = observations
@@ -235,7 +238,7 @@ class ComputerActionRunner:
         ])
         return _json_object(response["message"]["content"])
 
-    def _prepare(self, action: str, args: dict) -> PendingAction:
+    def _prepare(self, action: str, args: dict, *, context=None) -> PendingAction:
         clean = dict(args)
         fingerprint = None
         requires_confirmation = False
@@ -434,6 +437,16 @@ class ComputerActionRunner:
             raise ValueError("Unknown system operation")
         if action == "run_codex":
             clean = {"task": _required(args, "task")}
+        if action == "create_scenario":
+            clean = normalize_scenario(_required(args, "name"), args.get("actions"))
+            if (self.scenarios_dir / f"{clean['name']}.txt").exists():
+                raise ValueError("A scenario with this name already exists")
+        if action == "run_scenario":
+            if context is None:
+                raise ValueError("User context is required to select a scenario")
+            selected = select_scenario(context, self.scenarios_dir)
+            clean = {"name": selected["name"], "actions": selected["actions"], "path": selected["path"]}
+            fingerprint = _fingerprint(Path(selected["path"]))
         description = {
             "delete_path": lambda: f"безвозвратно удалить {clean['path']}",
             "rename_path": lambda: f"переместить/переименовать {clean['source']} → {clean['destination']}",
@@ -461,6 +474,9 @@ class ComputerActionRunner:
             "browser_download_element": lambda: f"скачать через элемент {clean['element']['label']!r} на {clean['element']['url']} в {clean['destination']}",
             "select_audio_output": lambda: f"переключить вывод звука на {clean['device_name']} ({clean['device_id']})",
             "cancel_reminder": lambda: f"отменить напоминание {clean['text']!r} на {clean['due_at']}",
+            "create_scenario": lambda: f"save scenario {clean['name']!r} with {len(clean['actions'])} ordered actions",
+            "run_scenario": lambda: f"run scenario {clean['name']!r} sequentially: "
+                                      + "; ".join(f"{step['action']} {step['args']}" for step in clean["actions"]),
         }.get(action, lambda: action)()
         return PendingAction(action, clean, description, fingerprint, requires_confirmation=requires_confirmation)
 
@@ -500,8 +516,23 @@ class ComputerActionRunner:
             item = next((item for item in self.reminders.list_items() if item["id"] == pending.args["id"]), None)
             if item is None or (item["id"], item["text"], item["due_at"]) != pending.fingerprint:
                 raise ValueError("Selected reminder changed")
+        if pending.action == "run_scenario":
+            if _fingerprint(Path(pending.args["path"])) != pending.fingerprint:
+                raise ValueError("Scenario changed since confirmation was requested")
 
     def _execute(self, context, action: str, args: dict) -> str:
+        if action == "create_scenario":
+            path = create_scenario(args["name"], args["actions"], self.scenarios_dir)
+            return f"Created scenario {args['name']} at {path}"
+        if action == "run_scenario":
+            selected = {"name": args["name"], "actions": args["actions"], "path": args["path"]}
+
+            def perform(step_action, step_args):
+                prepared = self._prepare(step_action, step_args, context=context)
+                return self._execute(context, step_action, prepared.args)
+
+            results = run_scenario(context, perform, self.scenarios_dir, scenario=selected)
+            return json.dumps({"scenario": args["name"], "steps": results}, ensure_ascii=False, default=str)
         if action == "move_to_trash":
             return json.dumps(self.trash.move(Path(args["path"])), ensure_ascii=False)
         if action == "list_trash":

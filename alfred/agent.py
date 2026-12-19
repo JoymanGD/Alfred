@@ -1,10 +1,12 @@
+import json
 import os
 import time
 from dataclasses import dataclass, replace
 
 from alfred.execution_planner import refine_route_with_planning
+from alfred.action_catalog import load_catalog
 from alfred.computer_actions import ComputerActionRunner
-from alfred.router import analyze_request
+from alfred.router import INTENTS, INTENT_CRITERIA, analyze_request
 from alfred.runtime import build_reply_language_instruction
 from alfred.tooling import ToolContext, ToolRegistry
 from alfred.tools.codex import CodexTool, CodexToolConfig
@@ -33,6 +35,7 @@ class AgentConfig:
     searxng_url: str = ""
     vision_config: VisionConfig | None = None
     ocr_engine: object | None = None
+    long_term_memory: object | None = None
 
 
 def build_tool_registry(config: AgentConfig) -> ToolRegistry:
@@ -82,6 +85,7 @@ def agent_loop(
     fetch_url,
     fetch_json,
     generate_image_payload,
+    edit_image_payload=None,
 ):
     print("[AGENT] Router started.")
     computer_actions = ComputerActionRunner(tool_registry, config.base_dir, event_out_queue=event_out,
@@ -96,11 +100,20 @@ def agent_loop(
             continue
 
         conversation_memory.append("user", user_text)
+        long_term_memory = config.long_term_memory
+        if long_term_memory is not None:
+            try:
+                long_term_memory.learn(user_text, ollama_chat, normalize_memory_text)
+            except Exception as exc:
+                print(f"[MEMORY] Could not learn from message: {exc}")
         language = detect_language(user_text)
+        permanent_context = long_term_memory.context(user_text) if long_term_memory is not None else ""
+        conversation_context = conversation_memory.context(user_text)
+        effective_system_prompt = f"{config.system_prompt}{permanent_context}{conversation_context}"
         tool_context = ToolContext(
             user_text=user_text,
             language=language,
-            system_prompt=config.system_prompt,
+            system_prompt=effective_system_prompt,
             recent_history=conversation_memory.recent_history(12),
             ollama_chat=ollama_chat,
             ollama_structured_chat=getattr(ollama_chat, "structured", None),
@@ -110,6 +123,8 @@ def agent_loop(
             fetch_url=fetch_url,
             fetch_json=fetch_json,
             generate_image=generate_image_payload,
+            edit_image=edit_image_payload,
+            capture_camera_image=getattr(config, "capture_camera_image", None),
             analyze_vision=getattr(config, "analyze_vision", None),
             analyze_screen=getattr(config, "analyze_screen", None),
             restart_listener=getattr(config, "restart_listener", None),
@@ -154,6 +169,22 @@ def agent_loop(
             event_out.put(reply_text)
             continue
         route_elapsed = time.perf_counter() - route_started_at
+        if route_decision.intent == "capabilities":
+            try:
+                reply_text = answer_capability_question(
+                    user_text, language, conversation_memory, config,
+                    ollama_chat, tool_registry, normalize_memory_text,
+                    effective_system_prompt,
+                )
+            except Exception as exc:
+                print(f"[CAPABILITIES] Could not answer from catalog: {exc}")
+                reply_text = (
+                    "Сейчас не могу проверить свой список возможностей."
+                    if language == "ru" else "I cannot check my capability list right now."
+                )
+            conversation_memory.append("assistant", reply_text)
+            event_out.put(reply_text)
+            continue
         if route_decision.intent == "unsupported_physical_action":
             reply_text = (
                 "Я не могу управлять предметами или освещением без подключённого устройства."
@@ -207,7 +238,7 @@ def agent_loop(
 
         try:
             reply_language_instruction = normalize_memory_text(
-                f"{config.system_prompt}\n{build_reply_language_instruction(language)}"
+                f"{effective_system_prompt}\n{build_reply_language_instruction(language)}"
             )
             messages = conversation_memory.build_messages(reply_language_instruction, user_text)
             llm_started_at = time.perf_counter()
@@ -243,6 +274,55 @@ def agent_loop(
 
         conversation_memory.append("assistant", reply_text)
         event_out.put(reply_text)
+
+
+def answer_capability_question(
+    user_text, language, conversation_memory, config, ollama_chat,
+    tool_registry, normalize_memory_text, effective_system_prompt=None,
+) -> str:
+    catalog = load_catalog()
+    inventory = {
+        "categories": {
+            name: category["description"]
+            for name, category in catalog["categories"].items()
+        },
+        "actions": {
+            name: {
+                "description": action["description"],
+                "confirmation": action["confirmation"],
+            }
+            for name, action in catalog["actions"].items()
+        },
+        "routed_tools": {
+            intent: description
+            for intent, description in INTENT_CRITERIA.items()
+            if INTENTS[intent] and tool_registry.get_tool(INTENTS[intent]) is not None
+        },
+    }
+    system_prompt = (
+        f"{effective_system_prompt or config.system_prompt}\n{build_reply_language_instruction(language)}\n"
+        "The following inventory describes your current executable capabilities. "
+        "It is authoritative for questions about what you can and cannot do. "
+        "Previous assistant claims about abilities may be wrong; correct them when they "
+        "conflict with this inventory. Answer the user's current question directly. "
+        "A listed action can be performed through its tool after a new execution request, "
+        "not by changing your model weights or merely receiving an instruction. "
+        "Do not perform an action in response to a question about whether it is possible. "
+        "Use one or two short spoken sentences unless the user asks for a full list. "
+        "Do not invent capabilities absent from the inventory.\n"
+        f"CURRENT_CAPABILITIES={json.dumps(inventory, ensure_ascii=False, separators=(',', ':'))}\n"
+        "Before answering, identify the relevant action and read its confirmation policy. "
+        "Whenever you describe an action with confirmation=always, explicitly say that "
+        "the user must confirm it before execution. Do not promise immediate execution. "
+        "Use natural spoken tool names rather than internal action IDs in the answer."
+    )
+    messages = conversation_memory.build_messages(system_prompt, user_text)
+    response = ollama_chat(messages)
+    answer = normalize_memory_text(response.get("message", {}).get("content", ""))
+    if not answer:
+        raise ValueError("Empty capability answer")
+    print("[CAPABILITIES] Answered using current action catalog.")
+    return answer
 
 
 def _maybe_answer_from_web(context: ToolContext, tool_registry: ToolRegistry, user_text: str, draft: str) -> str:

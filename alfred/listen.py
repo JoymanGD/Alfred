@@ -60,6 +60,7 @@ def mic_listener(
                 assistant_audio_tail_until = 0.0
                 speech_started_during_tts = False
                 speech_started_after_tts = False
+                speech_started_in_conversation = False
 
                 while True:
                     if hasattr(input_sink, "is_ready") and not input_sink.is_ready:
@@ -88,6 +89,7 @@ def mic_listener(
                             speech_chunks = list(pre_speech_buffer)
                             speech_started_during_tts = tts_playing_event.is_set()
                             speech_started_after_tts = time.monotonic() < assistant_audio_tail_until
+                            speech_started_in_conversation = time.monotonic() < conversation_until
                         speech_chunks.append(pcm)
                         silence_block_count = 0
                         utterance_active = True
@@ -114,7 +116,7 @@ def mic_listener(
                             print(f"[ASR HEARD]: {text}")
                             input_sink.submit_voice_candidate(
                                 normalize_text(text),
-                                followup_active=time.monotonic() < conversation_until,
+                                followup_active=speech_started_in_conversation,
                                 during_tts=speech_started_during_tts,
                                 recent_tts=speech_started_after_tts,
                             )

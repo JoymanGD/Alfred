@@ -12,6 +12,7 @@ class ModelServices:
         self.config = config
         self._vad_model = None
         self._image_pipe = None
+        self._image_edit_pipe = None
         self._asr_model = None
         self._resolved_image_device = None
         self._image_compile_fallback_used = False
@@ -158,10 +159,24 @@ class ModelServices:
                 raise
             print(f"[ZIT] CUDA memory is insufficient for the image model: {exc}. Loading it on CPU.")
             self._image_pipe = None
+            self._image_edit_pipe = None
             self._resolved_image_device = "cpu"
             gc.collect()
             torch.cuda.empty_cache()
             return self.get_image_pipe(use_compile=False)
+
+    def get_image_edit_pipe(self):
+        image_pipe = self.warmup_image_pipe()
+        if self._image_edit_pipe is None:
+            with self._image_lock:
+                if self._image_edit_pipe is None:
+                    try:
+                        from diffusers import ZImageImg2ImgPipeline
+                    except ImportError as exc:
+                        raise RuntimeError(self._missing_image_dependency_message()) from exc
+                    self._image_edit_pipe = ZImageImg2ImgPipeline.from_pipe(image_pipe)
+                    print("[ZIT] Image-to-image pipeline ready using the loaded model.")
+        return self._image_edit_pipe
 
     def get_asr_model(self):
         if self._asr_model is None:
@@ -229,3 +244,30 @@ class ModelServices:
         img.save(bio, "PNG")
         bio.seek(0)
         return bio
+
+    def edit_image_payload(self, prompt: str, source_path: str):
+        from PIL import Image
+
+        with Image.open(source_path) as source:
+            source.load()
+            initial_image = source.convert("RGB")
+        initial_image.thumbnail((self.config.image_width, self.config.image_height), Image.Resampling.LANCZOS)
+        target_size = tuple(max(64, round(dimension / 16) * 16) for dimension in initial_image.size)
+        if initial_image.size != target_size:
+            initial_image = initial_image.resize(target_size, Image.Resampling.LANCZOS)
+
+        image_pipe = self.get_image_edit_pipe()
+        started_at = time.perf_counter()
+        result = image_pipe(
+            prompt,
+            image=initial_image,
+            strength=0.6,
+            num_inference_steps=self.config.image_steps,
+            guidance_scale=self.config.image_guidance_scale,
+        ).images[0]
+        print(f"[ZIT] Image-to-image finished in {time.perf_counter() - started_at:.2f}s ")
+        payload = BytesIO()
+        payload.name = "edited.png"
+        result.save(payload, "PNG")
+        payload.seek(0)
+        return payload

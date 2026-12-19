@@ -16,6 +16,8 @@ class ToolContext:
     fetch_json: Callable[..., dict[str, Any]]
     ollama_structured_chat: Callable[[list[dict[str, str]]], Any] | None = None
     generate_image: Callable[[str], Any] | None = None
+    edit_image: Callable[[str, str], Any] | None = None
+    capture_camera_image: Callable[[], Any] | None = None
     analyze_vision: Callable[[str], str] | None = None
     analyze_screen: Callable[[str], str] | None = None
     restart_listener: Callable[[], None] | None = None

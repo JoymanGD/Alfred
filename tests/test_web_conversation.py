@@ -148,7 +148,7 @@ class WebConversationTests(unittest.TestCase):
         self.assertEqual(decision.tool_name, "web")
 
     def test_current_physical_scene_routes_to_camera_after_uncertain_primary_route(self):
-        ctx = context(FakeDecider("chat", "ask", "vision"))
+        ctx = context(FakeDecider("chat", "ask", "vision", "inspect"))
         decision = analyze_request(ctx, "Что у меня в руке?", ToolRegistry())
         self.assertEqual(decision.intent, "vision")
         self.assertEqual(decision.tool_name, "vision")

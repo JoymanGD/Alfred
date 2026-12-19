@@ -80,6 +80,10 @@ class AppConfig:
     camera_height: int
     system_prompt: str
     plan_storage_path: str
+    memory_storage_path: str
+    max_long_term_facts: int
+    conversation_memory_storage_path: str
+    max_conversation_sessions: int
     asr_hotwords: list[str]
 
 
@@ -110,7 +114,7 @@ def load_config(base_dir: str) -> AppConfig:
         pre_speech_seconds=float(os.getenv("ALFRED_PRE_SPEECH_SECONDS", "0.45")),
         conversation_context_seconds=float(os.getenv(
             "ALFRED_CONVERSATION_CONTEXT_SECONDS",
-            os.getenv("ALFRED_WAKE_FOLLOWUP_SECONDS", "8.0"),
+            os.getenv("ALFRED_WAKE_FOLLOWUP_SECONDS", "45.0"),
         )),
         tts_gain=float(os.getenv("ALFRED_TTS_GAIN", "2.4")),
         tts_device=_get_env("ALFRED_TTS_DEVICE", "auto"),
@@ -137,6 +141,16 @@ def load_config(base_dir: str) -> AppConfig:
         camera_width=int(os.getenv("ALFRED_CAMERA_WIDTH", "1280")),
         camera_height=int(os.getenv("ALFRED_CAMERA_HEIGHT", "720")),
         plan_storage_path=os.getenv("ALFRED_PLAN_STORAGE_PATH", os.path.join(base_dir, "alfred_plan.json")),
+        memory_storage_path=os.getenv(
+            "ALFRED_MEMORY_STORAGE_PATH",
+            os.path.join(base_dir, ".alfred_state", "long_term_memory.json"),
+        ),
+        max_long_term_facts=int(os.getenv("ALFRED_MAX_LONG_TERM_FACTS", "100")),
+        conversation_memory_storage_path=os.getenv(
+            "ALFRED_CONVERSATION_MEMORY_PATH",
+            os.path.join(base_dir, ".alfred_state", "conversation_memory.json"),
+        ),
+        max_conversation_sessions=int(os.getenv("ALFRED_MAX_CONVERSATION_SESSIONS", "100")),
         system_prompt=f"""You are Alfred, a local voice assistant running on the user's computer.
 You are male. When speaking about yourself in languages with grammatical gender, always use masculine forms (for example, in Russian: я посмотрел, я смог, я готов). Never use feminine forms for yourself.
 Your current language model backend is {ollama_model} through Ollama.
@@ -145,7 +159,7 @@ You are software without a body, robot or smart-home connection. You cannot move
 Keep awareness of the ongoing conversation and use prior messages as context.
 Always reply in the same language the user is currently using unless the user asks you to switch languages.
 If the user asks who you are or what model you use, answer directly and truthfully.
-If the user tells you facts about themselves, remember and use them later in the same conversation.
+If the user tells you durable facts about themselves, remember and use them when relevant.
 If the user corrects one of your earlier answers, acknowledge the mistake and use their correction as context. Do not present an uncertain inference as an observation. Perform a new action only when the user requests it.
 Prefer concise spoken answers unless the user clearly wants depth.
 When the user explicitly asks you to find, look up, search online, check weather, or use the internet, rely on the provided web results and say when you are using them.
