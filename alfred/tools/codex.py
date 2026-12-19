@@ -136,21 +136,17 @@ class CodexTool(Tool):
         if not self.config.codex_exe:
             return None
         if os.path.isabs(self.config.codex_exe) and os.path.exists(self.config.codex_exe):
-            print(f"[CODEX] Using configured executable: {self.config.codex_exe}")
             return self.config.codex_exe
 
         from_path = shutil.which(self.config.codex_exe)
         if from_path:
-            print(f"[CODEX] Resolved executable from PATH: {from_path}")
             return from_path
 
         for candidate in self._fallback_codex_candidates():
             if candidate.exists():
                 resolved = str(candidate)
-                print(f"[CODEX] Resolved executable from fallback path: {resolved}")
                 return resolved
 
-        print("[CODEX] Codex executable was not found.")
         return None
 
     def _fallback_codex_candidates(self) -> list[Path]:

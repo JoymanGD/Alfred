@@ -173,6 +173,14 @@ class VoiceAddressingTests(unittest.TestCase):
             "For Tallinn", followup_active=True, during_tts=False, recent_tts=True,
         ))
 
+    def test_question_at_the_end_of_a_long_reply_is_seen(self):
+        reply = "Подробности. " * 80 + "Подтвердите действие: открыть проект. Выполнить?"
+        memory = SimpleNamespace(recent_history=lambda limit: [{"role": "assistant", "content": reply}])
+        decider = Decider("assistant", "answer")
+        self.assertTrue(VoiceAddressGate(decider, memory).accepts("Да.", followup_active=True, during_tts=False))
+        for subject, _, _ in decider.calls:
+            self.assertIn("Выполнить?", str(subject))
+
     def test_other_person_and_self_talk_are_ignored(self):
         for source, utterance in (("other_person", "Masha, open browser"),
                                   ("self_talk", "I should open browser")):
@@ -187,8 +195,19 @@ class VoiceAddressingTests(unittest.TestCase):
                 self.assertTrue(gate.accepts(utterance, followup_active=False, during_tts=False))
 
     def test_fragment_is_ignored_even_during_followup_window(self):
-        gate = VoiceAddressGate(Decider("assistant", "unrelated", "fragment", "unrelated"), Memory())
+        gate = VoiceAddressGate(Decider("assistant", "unrelated", "fragment", "unrelated", "not_named"), Memory())
         self.assertFalse(gate.accepts("Home", followup_active=True, during_tts=False))
+
+    def test_fragment_outside_a_conversation_counts_only_with_the_name(self):
+        for named, heard in (("named", True), ("not_named", False)):
+            gate = VoiceAddressGate(Decider("assistant", "fragment", named, "dialogue"), Memory())
+            self.assertEqual(gate.accepts("Альфред, отмени работу", followup_active=False, during_tts=False), heard)
+
+    def test_fragment_that_names_alfred_is_heard(self):
+        gate = VoiceAddressGate(Decider(
+            "assistant", "unrelated", "fragment", "unrelated", "named", "operation", "available", "computer",
+        ), Memory())
+        self.assertTrue(gate.accepts("And Alfred open a video", followup_active=True, during_tts=False))
 
     def test_context_resolves_a_real_followup(self):
         gate = VoiceAddressGate(Decider("unclear", "unrelated", "fragment", "related", "dialogue"), Memory())

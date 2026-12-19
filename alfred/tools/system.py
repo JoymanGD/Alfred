@@ -17,6 +17,7 @@ from alfred.running_windows import list_running_windows
 
 class SystemTool(Tool):
     name = "system"
+    FILE_SEARCH_SECONDS = 8.0
     AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".m4a", ".ogg"}
     def matches(self, context: ToolContext, text: str) -> bool:
         return context.routed_tool_name == self.name
@@ -152,6 +153,12 @@ class SystemTool(Tool):
         return None
 
     def _resolve_target(self, target: str, location_hint: str = "") -> str:
+        target = target.strip()
+        # A web address contains slashes too, but it is not a file to look for on the disk.
+        if re.match(r"[a-z][a-z0-9+.-]*://", target, flags=re.IGNORECASE):
+            return target
+        if re.match(r"www\.", target, flags=re.IGNORECASE):
+            return f"https://{target}"
         file_target = self._find_file_target(target, location_hint=location_hint)
         if file_target:
             return file_target
@@ -275,6 +282,7 @@ class SystemTool(Tool):
         result["searched_roots"] = [str(root) for root in search_roots if root.exists()]
         seen: set[str] = set()
         suggestions: list[str] = []
+        deadline = time.monotonic() + self.FILE_SEARCH_SECONDS
 
         for root in search_roots:
             normalized_root = str(root).lower()
@@ -291,6 +299,10 @@ class SystemTool(Tool):
             try:
                 candidate_names: list[str] = []
                 for candidate in root.rglob("*"):
+                    if time.monotonic() > deadline:
+                        print(f"[SYSTEM] File search stopped after {self.FILE_SEARCH_SECONDS:g}s: {file_name}")
+                        result["suggestions"] = suggestions[:3]
+                        return result
                     if not candidate.is_file():
                         continue
                     if candidate.name.lower() == file_name.lower():

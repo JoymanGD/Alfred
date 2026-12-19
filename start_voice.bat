@@ -18,7 +18,7 @@ if exist "%ALFRED_PYTHON%" goto run_voice
 where python > nul 2>&1
 if errorlevel 1 (
   echo Python not found.
-  echo Run setup_alfred.bat first.
+  echo Run setup.bat first.
   exit /b 1
 )
 set "ALFRED_PYTHON=python"
@@ -30,7 +30,7 @@ set "ALFRED_EXIT=%errorlevel%"
 if not "%ALFRED_EXIT%"=="0" (
   echo.
   echo Alfred voice exited with error code %ALFRED_EXIT%.
-  echo Make sure the core is running through run_alfred.bat.
+  echo Make sure the core is running through start_alfred_core.bat.
   pause
   exit /b %ALFRED_EXIT%
 )

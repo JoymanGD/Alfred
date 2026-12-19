@@ -5,7 +5,9 @@ __pycache__/
 *.pyd
 
 .ytmd_companion_token
-generated.png
+generated*.png
+edited-*.png
+*.gguf
 .alfred_state/
 .local_services/
 logs/

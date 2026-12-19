@@ -62,7 +62,8 @@ def main():
     ]
 
     config = load_config(str(ROOT))
-    router = IntentDecider(config.decider_model, config.decider_gguf_file, config.decider_n_ctx)
+    router = IntentDecider(config.decider_model, config.decider_gguf_file, config.decider_n_ctx,
+                           config.decider_fallback_gguf_file)
     context, tool_registry = build_context(router)
 
     started_at = time.perf_counter()

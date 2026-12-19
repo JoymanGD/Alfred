@@ -9,8 +9,10 @@ from alfred.agent import _maybe_answer_from_web
 from alfred.conversation import ConversationMemory
 from alfred.router import analyze_request
 from alfred.runtime import detect_language
+from alfred.task_loop import TaskSuperseded
 from alfred.tooling import AssistantOutput, ToolRegistry
 from alfred.tools.web import AnswerAttempt, SearchPlan, WebTool, extract_html_sections, find_source_quote, strip_html
+from alfred.turns import TurnManager
 from alfred.vane_search import VaneAnswer, VaneSearchClient
 
 
@@ -697,6 +699,23 @@ class WebConversationTests(unittest.TestCase):
             answer = web.search_and_answer(ctx, "How many milestones are complete?")
         self.assertTrue(answer.endswith("?"))
         search.assert_called_once()
+
+    def test_search_ends_when_the_user_stops_it_and_goes_on_otherwise(self):
+        for choice, answered in (("stop", False), ("continue", True)):
+            with self.subTest(choice=choice):
+                web, turns = WebTool(), TurnManager()
+                ctx = context(FakeDecider(choice))
+                ctx.turn = turns.begin("Кто такой John Claus?")
+                with patch.object(web, "_plan_search", return_value=SearchPlan("John Claus")), \
+                        patch.object(web, "_search_web", side_effect=lambda *a, **k: turns.begin("Отмена.") and []), \
+                        patch.object(web, "_fetch_page_evidence", return_value=""), \
+                        patch.object(web, "_answer_from_web_results", return_value=AnswerAttempt("Музыкант.")) as answer:
+                    if answered:
+                        self.assertEqual(web.handle(ctx, "Кто такой John Claus?").reply_text, "Музыкант.")
+                    else:
+                        with self.assertRaises(TaskSuperseded):
+                            web.handle(ctx, "Кто такой John Claus?")
+                        answer.assert_not_called()
 
     def test_failed_automatic_search_does_not_send_unverified_draft(self):
         web = WebTool()

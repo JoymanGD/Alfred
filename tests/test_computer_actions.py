@@ -43,7 +43,7 @@ class ComputerActionTests(unittest.TestCase):
                 {"action": "reply", "text": "Готово: файл переименован."},
             ]
             runner = ComputerActionRunner(None, directory)
-            ctx = context(steps, FakeDecider("file_discovery", "file_management", "approve", "file_management"))
+            ctx = context(steps, FakeDecider("approve"))
             prompt = runner.run(ctx)
             self.assertIn(str(source), prompt)
             self.assertIn(str(destination), prompt)
@@ -59,7 +59,7 @@ class ComputerActionTests(unittest.TestCase):
             target = Path(directory) / "keep.txt"
             target.write_text("important", encoding="utf-8")
             runner = ComputerActionRunner(None, directory)
-            ctx = context([{"action": "delete_path", "args": {"path": str(target)}}], FakeDecider("file_management", "reject"))
+            ctx = context([{"action": "delete_path", "args": {"path": str(target)}}], FakeDecider("reject"))
             self.assertIn(str(target), runner.run(ctx))
             self.assertEqual(runner.resolve_confirmation(ctx), "Отменено.")
             self.assertTrue(target.exists())
@@ -69,7 +69,7 @@ class ComputerActionTests(unittest.TestCase):
             target = Path(directory) / "file.txt"
             target.write_text("first", encoding="utf-8")
             runner = ComputerActionRunner(None, directory)
-            ctx = context([{"action": "delete_path", "args": {"path": str(target)}}], FakeDecider("file_management", "approve"))
+            ctx = context([{"action": "delete_path", "args": {"path": str(target)}}], FakeDecider("approve"))
             runner.run(ctx)
             target.write_text("changed and longer", encoding="utf-8")
             self.assertIn("не выполнено", runner.resolve_confirmation(ctx))
@@ -81,17 +81,18 @@ class ComputerActionTests(unittest.TestCase):
         self.assertGreaterEqual(len(catalog["categories"]), 8)
         self.assertEqual(catalog["actions"]["delete_path"]["confirmation"], "always")
 
-    def test_planner_receives_only_selected_category_actions(self):
+    def test_planner_sees_every_action_at_once(self):
         prompts = []
-        ctx = context([], FakeDecider("file_discovery"))
+        ctx = context([])
+
         def reply(messages):
             prompts.append(messages[0]["content"])
             return {"message": {"content": '{"action":"reply","text":"Nothing to do"}'}}
+
         ctx.ollama_chat = reply
-        runner = ComputerActionRunner(None, ".")
-        self.assertEqual(runner.run(ctx), "Nothing to do")
-        self.assertIn("search_files:", prompts[0])
-        self.assertNotIn("delete_path:", prompts[0])
+        self.assertEqual(ComputerActionRunner(None, ".").run(ctx), "Nothing to do")
+        for action in load_catalog()["actions"]:
+            self.assertIn(f"\n{action}: ", prompts[0])
 
     def test_create_file_and_copy_require_correct_catalog_category(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -102,7 +103,7 @@ class ComputerActionTests(unittest.TestCase):
                 {"action": "create_text_file", "args": {"path": str(source), "text": "hello"}},
                 {"action": "copy_path", "args": {"source": str(source), "destination": str(copy)}},
                 {"action": "reply", "text": "Готово"},
-            ], FakeDecider("file_content", "file_management", "approve", "file_management"))
+            ], FakeDecider("approve"))
             self.assertIn(str(copy), runner.run(ctx))
             self.assertTrue(source.exists())
             self.assertFalse(copy.exists())
@@ -119,9 +120,9 @@ class ComputerActionTests(unittest.TestCase):
             runner = ComputerActionRunner(None, directory)
             ctx = context([
                 {"action": "extract_zip", "args": {"source": str(archive), "destination": str(destination)}}
-            ], FakeDecider("file_management", "approve"))
+            ], FakeDecider("approve"))
             self.assertIn(str(archive), runner.run(ctx))
-            self.assertIn("не выполнено", runner.resolve_confirmation(ctx))
+            self.assertIn("Не удалось завершить задачу. ", runner.resolve_confirmation(ctx))
             self.assertFalse(destination.exists())
             self.assertFalse(outside.exists())
 
@@ -148,7 +149,7 @@ class ComputerActionTests(unittest.TestCase):
             ctx = context([
                 {"action": "browser_click_element", "args": {"element_id": "alfred-3"}},
                 {"action": "reply", "text": "Clicked"},
-            ], FakeDecider("browser_interaction", "approve", "browser_interaction"))
+            ], FakeDecider("approve"))
             prompt = runner.run(ctx)
             self.assertIn("Place order", prompt)
             clicked.assert_not_called()
@@ -163,7 +164,7 @@ class ComputerActionTests(unittest.TestCase):
             remove_context = context([
                 {"action": "move_to_trash", "args": {"path": str(target)}},
                 {"action": "reply", "text": "Moved"},
-            ], FakeDecider("file_management", "approve", "file_management"))
+            ], FakeDecider("approve"))
             self.assertIn(str(target), runner.run(remove_context))
             self.assertTrue(target.exists())
             self.assertEqual(runner.resolve_confirmation(remove_context), "Moved")
@@ -172,7 +173,7 @@ class ComputerActionTests(unittest.TestCase):
             restore_context = context([
                 {"action": "restore_trash", "args": {"item_id": item_id}},
                 {"action": "reply", "text": "Restored"},
-            ], FakeDecider("file_management", "approve", "file_management"))
+            ], FakeDecider("approve"))
             self.assertIn(str(target), runner.run(restore_context))
             self.assertFalse(target.exists())
             self.assertEqual(runner.resolve_confirmation(restore_context), "Restored")
@@ -186,7 +187,7 @@ class ComputerActionTests(unittest.TestCase):
             edit_context = context([
                 {"action": "replace_text_in_file", "args": {"path": str(target), "old": "first", "new": "second", "all": False}},
                 {"action": "reply", "text": "Edited"},
-            ], FakeDecider("file_content", "approve", "file_content"))
+            ], FakeDecider("approve"))
             self.assertIn(str(target), runner.run(edit_context))
             self.assertEqual(target.read_text(encoding="utf-8"), "first value")
             self.assertEqual(runner.resolve_confirmation(edit_context), "Edited")
@@ -194,7 +195,7 @@ class ComputerActionTests(unittest.TestCase):
             undo_context = context([
                 {"action": "undo_last_text_edit", "args": {}},
                 {"action": "reply", "text": "Undone"},
-            ], FakeDecider("file_content", "approve", "file_content"))
+            ], FakeDecider("approve"))
             runner.run(undo_context)
             self.assertEqual(runner.resolve_confirmation(undo_context), "Undone")
             self.assertEqual(target.read_text(encoding="utf-8"), "first value")

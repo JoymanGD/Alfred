@@ -24,15 +24,32 @@ def _resembles_recent_reply(speech: str, reply: str) -> bool:
     )
 
 
+def _shortened(text: str, limit: int = 600) -> str:
+    """The end stays, because a question to the user stands there."""
+    return text if len(text) <= limit else f"{text[:120]} … {text[-(limit - 120):]}"
+
+
 class VoiceAddressGate:
-    def __init__(self, decider, conversation_memory, capability_provider=category_criteria):
+    def __init__(self, decider, conversation_memory, capability_provider=category_criteria, live_speech=None):
         self.decider = decider
         self.conversation_memory = conversation_memory
         self.capability_provider = capability_provider
+        self.live_speech = live_speech
+
+    def _names_alfred(self, text: str) -> bool:
+        return self.decider.choose(
+            {"utterance": text, "assistant_name": "Alfred"},
+            "Is Alfred explicitly addressed by name in this utterance? "
+            "Determine only whether the name is spoken, not whether the request is possible.",
+            {
+                "named": "The speaker directly names Alfred as the addressee.",
+                "not_named": "Alfred is not directly named as the addressee.",
+            },
+        ) == "named"
 
     def accepts(self, text: str, *, followup_active: bool, during_tts: bool, recent_tts: bool = False) -> bool:
         history = [
-            {"role": entry.get("role", ""), "content": entry.get("content", "")[:240]}
+            {"role": entry.get("role", ""), "content": _shortened(entry.get("content", ""))}
             for entry in (
                 self.conversation_memory.recent_history(8)
                 if followup_active or during_tts or recent_tts else []
@@ -42,10 +59,16 @@ class VoiceAddressGate:
             (entry["content"] for entry in reversed(history) if entry["role"] == "assistant"),
             "",
         )
+        # A streamed reply is heard before it is complete, so history does not contain it yet.
+        audible = self.live_speech() if self.live_speech and (during_tts or recent_tts) else ""
+        if audible and history and history[-1]["role"] == "user":
+            recent_reply = audible
+            history.append({"role": "assistant", "content": audible[-240:]})
+        echo_reference = audible or recent_reply
         try:
-            if (during_tts or recent_tts) and recent_reply:
+            if (during_tts or recent_tts) and echo_reference:
                 echo = self.decider.choose(
-                    {"recognized_speech": text, "recent_assistant_reply": recent_reply},
+                    {"recognized_speech": text, "recent_assistant_reply": echo_reference},
                     "Does the recognized speech repeat the assistant's audible reply? "
                     "An independent human response during playback is new speech.",
                     {
@@ -53,7 +76,7 @@ class VoiceAddressGate:
                         "new_speech": "The speech is distinct from the recent assistant reply.",
                     },
                 )
-                if echo == "echo" and _resembles_recent_reply(text, recent_reply):
+                if echo == "echo" and _resembles_recent_reply(text, echo_reference):
                     print(f"[VOICE] Assistant audio echo ignored: {text}")
                     return False
 
@@ -90,12 +113,13 @@ class VoiceAddressGate:
                         "recognized_speech": text,
                     },
                     "Is recognized_speech a plausible direct answer or clarification "
-                    "to the information requested in assistant_last_message? Judge "
-                    "semantic relationship even if ASR misspelled words. A new unrelated "
+                    "to the information, choice or permission requested in assistant_last_message? "
+                    "Judge semantic relationship even if ASR misspelled words. A new unrelated "
                     "command or random word is not an answer.",
                     {
-                        "answer": "The speech supplies information the assistant just requested or clarifies it.",
-                        "unrelated": "The speech does not supply the requested information.",
+                        "answer": "The speech supplies what the assistant just asked for, clarifies it, or agrees to or "
+                                  "refuses what the assistant proposed.",
+                        "unrelated": "The speech does not respond to what the assistant asked.",
                     },
                 )
                 if answer_to_question == "answer":
@@ -117,19 +141,21 @@ class VoiceAddressGate:
             )
             if completeness == "fragment":
                 if not history:
-                    print(f"[VOICE] Incomplete speech ignored: {text}")
-                    return False
-                contextual = self.decider.choose(
+                    if not self._names_alfred(text):
+                        print(f"[VOICE] Incomplete speech ignored: {text}")
+                        return False
+                contextual = "related" if not history else self.decider.choose(
                     {"utterance": text, "recent_conversation": history[-2:]},
                     "Can this utterance be understood as a response or follow-up to the "
                     "preceding exchange? Interpret short questions as referring to the "
                     "last answer when that resolves them.",
                     {
-                        "related": "The preceding exchange supplies the subject or referent needed to interpret this utterance.",
+                        "related": "The preceding exchange supplies the subject or referent needed to interpret this "
+                                   "utterance, or the utterance tells Alfred to go on with, change or stop what he just did.",
                         "unrelated": "The preceding exchange does not resolve the meaning of this utterance.",
                     },
                 )
-                if contextual == "unrelated":
+                if contextual == "unrelated" and not self._names_alfred(text):
                     print(f"[VOICE] Unrelated speech fragment ignored: {text}")
                     return False
 
@@ -172,16 +198,7 @@ class VoiceAddressGate:
                     if interface == "external":
                         availability = "unavailable"
                 if availability == "unavailable":
-                    direct_address = self.decider.choose(
-                        {"utterance": text, "assistant_name": "Alfred"},
-                        "Is Alfred explicitly addressed by name in this utterance? "
-                        "Determine only whether the name is spoken, not whether the request is possible.",
-                        {
-                            "named": "The speaker directly names Alfred as the addressee.",
-                            "not_named": "Alfred is not directly named as the addressee.",
-                        },
-                    )
-                    if direct_address != "named":
+                    if not self._names_alfred(text):
                         print(f"[VOICE] Unaddressed unavailable operation ignored: {text}")
                         return False
         except Exception as exc:

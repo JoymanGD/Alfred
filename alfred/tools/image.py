@@ -188,7 +188,7 @@ class ImageTool(Tool):
                 {
                     "role": "system",
                     "content": (
-                        "You optimize image-generation prompts for Z-Image-Turbo. "
+                        "You optimize image-generation prompts for a modern text-to-image diffusion model. "
                         "Rewrite the user's request into one concise but high-quality visual prompt. "
                         "Preserve the user's intent while improving clarity, composition, subject definition, "
                         "background coherence, lighting, materials or clothing when relevant, camera framing, "

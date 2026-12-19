@@ -1,12 +1,20 @@
+import base64
 import json
 import queue
 import socket
 import threading
 from abc import ABC, abstractmethod
 
+import numpy as np
+
+from alfred.hearing import SAMPLE_RATE, VoiceInput
+from alfred.turns import TurnManager, UserRequest
+
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 45771
+# Longer speech is understood as usual, but its recording is not kept.
+MAX_RECORDING_SECONDS = 30
 
 
 def wait_for_chat_playback(signal_queue: queue.Queue, last_reply_id: int) -> int:
@@ -37,19 +45,21 @@ class InputSink(ABC):
 
 
 class QueueInputSink(InputSink):
-    def __init__(self, event_in, tts_interrupt_event):
+    def __init__(self, event_in, tts_interrupt_event, turns: TurnManager | None = None):
         self.event_in = event_in
         self.tts_interrupt_event = tts_interrupt_event
+        self.turns = turns or TurnManager()
 
-    def submit_text(self, text: str):
+    def submit_text(self, text: str, voice: VoiceInput | None = None):
+        turn = self.turns.begin(text)
         self.tts_interrupt_event.set()
-        self.event_in.put(text)
+        self.event_in.put(UserRequest(text, turn, voice))
 
     def trigger_wake(self):
-        self.tts_interrupt_event.set()
-        self.event_in.put("")
+        self.submit_text("")
 
     def interrupt_tts(self):
+        self.turns.cancel_current()
         self.tts_interrupt_event.set()
 
 
@@ -63,18 +73,21 @@ class LocalInputServer:
         tts_warmup_callback=None,
         ready_event: threading.Event | None = None,
         voice_address_gate=None,
+        on_voice_activity=None,
     ):
         self._host = host
         self._port = port
         self._sink = QueueInputSink(event_in, tts_interrupt_event)
         self._tts_warmup_callback = tts_warmup_callback
         self._voice_address_gate = voice_address_gate
+        self._on_voice_activity = on_voice_activity
         self._ready_event = ready_event or threading.Event()
         self._startup_error: str | None = None
         self._server_socket: socket.socket | None = None
         self._chat_clients: set[socket.socket] = set()
         self._voice_clients: set[socket.socket] = set()
         self._client_lock = threading.Lock()
+        self._send_lock = threading.Lock()
 
     @property
     def address(self) -> tuple[str, int]:
@@ -103,6 +116,9 @@ class LocalInputServer:
 
     def notify_assistant_message(self, text: str):
         self._broadcast({"type": "assistant_message", "text": text})
+
+    def notify_assistant_delta(self, reply_id: int, text: str, done: bool = False):
+        self._broadcast({"type": "assistant_delta", "reply_id": reply_id, "text": text, "done": done})
 
     def mark_ready(self):
         self._ready_event.set()
@@ -181,6 +197,12 @@ class LocalInputServer:
                     self._handle_voice_candidate(payload)
                     continue
 
+                if message_type == "voice_partial" and registered_voice:
+                    # Unstable text is only a hint that someone is speaking. It never reaches the agent.
+                    if self._on_voice_activity is not None:
+                        self._on_voice_activity()
+                    continue
+
                 if message_type == "wake" and registered_chat:
                     self._sink.trigger_wake()
                     continue
@@ -223,8 +245,22 @@ class LocalInputServer:
             recent_tts=payload.get("recent_tts") is True,
         ):
             return False
-        self._sink.submit_text(text)
+        self._sink.submit_text(text, self._voice_input(payload))
         return True
+
+    @staticmethod
+    def _voice_input(payload: dict) -> VoiceInput:
+        """Audio is taken over only after the speech was accepted, so talk with other people is never stored."""
+        audio = b""
+        # While Alfred speaks, or just after it, his own voice may be in the recording.
+        if not payload.get("during_tts") and not payload.get("recent_tts"):
+            try:
+                audio = base64.b64decode(str(payload.get("audio") or ""), validate=True)
+            except ValueError:
+                audio = b""
+        uncertain = payload.get("uncertain")
+        return VoiceInput(audio if len(audio) % 2 == 0 else b"",
+                          tuple(item for item in uncertain if isinstance(item, dict)) if isinstance(uncertain, list) else ())
 
     def _broadcast(self, payload: dict):
         with self._client_lock:
@@ -242,10 +278,10 @@ class LocalInputServer:
                 except OSError:
                     pass
 
-    @staticmethod
-    def _send(client_socket: socket.socket, payload: dict):
+    def _send(self, client_socket: socket.socket, payload: dict):
         message = json.dumps(payload, ensure_ascii=True) + "\n"
-        client_socket.sendall(message.encode("utf-8"))
+        with self._send_lock:
+            client_socket.sendall(message.encode("utf-8"))
 
 
 class RemoteInputClient(InputSink):
@@ -270,18 +306,28 @@ class RemoteInputClient(InputSink):
         self._core_ready = threading.Event()
         self._startup_error: str | None = None
         self._reconnect_notice_shown = False
+        self._printing_reply: int | None = None
         self._connect(initial=True)
         threading.Thread(target=self._listen_loop, daemon=True).start()
 
     def submit_text(self, text: str):
         self._send({"type": "input", "text": text})
 
-    def submit_voice_candidate(self, text: str, *, followup_active: bool, during_tts: bool, recent_tts: bool = False):
+    def submit_voice_candidate(self, text: str, *, followup_active: bool, during_tts: bool, recent_tts: bool = False,
+                               audio=None, uncertain=()):
+        pcm = b""
+        if audio is not None and len(audio) <= MAX_RECORDING_SECONDS * SAMPLE_RATE:
+            pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
         self._send({
             "type": "voice_candidate", "text": text,
             "followup_active": followup_active, "during_tts": during_tts,
             "recent_tts": recent_tts,
+            "audio": base64.b64encode(pcm).decode("ascii"), "uncertain": list(uncertain),
         })
+
+    def submit_voice_partial(self, text: str):
+        if self._core_ready.is_set():
+            self._send({"type": "voice_partial", "text": text})
 
     @property
     def is_ready(self) -> bool:
@@ -346,6 +392,9 @@ class RemoteInputClient(InputSink):
             if text:
                 print(f"Alfred> {text}\n")
             return
+        if message_type == "assistant_delta" and self._role == "chat":
+            self._print_delta(payload)
+            return
         if message_type == "tts_started" and self._tts_playing_event is not None:
             self._tts_playing_event.set()
             return
@@ -365,6 +414,15 @@ class RemoteInputClient(InputSink):
                 )
             else:
                 self._followup_signal_queue.put("assistant_replied")
+
+    def _print_delta(self, payload: dict):
+        text, reply_id = str(payload.get("text", "")), payload.get("reply_id")
+        if text:
+            print(" " if self._printing_reply == reply_id else "Alfred> ", text, sep="", end="", flush=True)
+            self._printing_reply = reply_id
+        if payload.get("done") and self._printing_reply == reply_id:
+            print("\n")
+            self._printing_reply = None
 
     def _send(self, payload: dict):
         message = json.dumps(payload, ensure_ascii=True) + "\n"

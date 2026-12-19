@@ -13,12 +13,12 @@
       "actions": ["create_directory", "copy_path", "rename_path", "delete_path", "create_zip", "extract_zip", "move_to_trash", "list_trash", "restore_trash", "empty_trash"]
     },
     "web_research": {
-      "description": "Research factual questions, find web links or inspect a webpage without opening a browser.",
+      "description": "Research factual questions, find out how to do something unfamiliar, find web links or read a webpage without opening a browser.",
       "actions": ["web_answer", "search_web_links", "read_web_page", "check_url_status"]
     },
     "web_navigation": {
-      "description": "Open a website or search results in the browser, or download a file.",
-      "actions": ["open_browser", "open_target", "download_file", "download_status", "search_web_links"]
+      "description": "Open a website or search results in the browser, list or close tabs of the user's browser, or download a file.",
+      "actions": ["open_browser", "open_youtube_video", "open_target", "list_browser_tabs", "close_browser_tabs", "download_file", "download_status", "search_web_links"]
     },
     "browser_interaction": {
       "description": "Interact with pages in Alfred's managed browser: open, inspect, switch tabs, click, fill, download, go back.",
@@ -63,6 +63,22 @@
     "development": {
       "description": "Pass a coding task to the Codex CLI to change Alfred's own project source code and functionality.",
       "actions": ["run_codex"]
+    },
+    "delegation": {
+      "description": "Hand a computer task to Codex when the other capabilities cannot do it or the user asks for Codex, such as converting media or processing many files; check or stop that work. Not for Alfred's own code.",
+      "actions": ["ask_codex", "codex_status", "stop_codex"]
+    },
+    "memory": {
+      "description": "Look up what the user and Alfred said or did in earlier conversations.",
+      "actions": ["recall_conversations"]
+    },
+    "voice_learning": {
+      "description": "Show or delete what Alfred learned about the user's way of speaking, and the recordings of the user's voice.",
+      "actions": ["voice_learning_status", "forget_voice_correction", "delete_voice_recordings"]
+    },
+    "skills": {
+      "description": "Run a script that Alfred learned from an earlier task, or list and forget learned skills.",
+      "actions": ["list_skills", "run_learned_script", "forget_skill"]
     }
   },
   "actions": {
@@ -85,13 +101,16 @@
     "search_web_links": {"description": "Find web pages and return titles, URLs and snippets without opening a browser.", "args": {"query": "concrete search query"}, "confirmation": "never"},
     "read_web_page": {"description": "Read visible text from one HTTP(S) webpage.", "args": {"url": "exact webpage URL"}, "confirmation": "never"},
     "check_url_status": {"description": "Check whether an HTTP(S) URL responds and report status and content type.", "args": {"url": "exact URL"}, "confirmation": "never"},
-    "open_browser": {"description": "Open search results in the user's browser.", "args": {"query": "concrete search query"}, "confirmation": "never"},
-    "open_target": {"description": "Open an app, existing local file/folder, or HTTP(S) website. Executable files require confirmation.", "args": {"target": "app name, exact path or URL"}, "confirmation": "conditional"},
+    "open_browser": {"description": "Open search results in the user's browser.", "args": {"query": "concrete search query", "window": "optional, as in open_youtube_video"}, "confirmation": "never"},
+    "open_youtube_video": {"description": "Find a YouTube video and open it in the user's browser. Takes the best result that was not opened in this session yet; to show an earlier video again, open its link with open_target.", "args": {"query": "topic or name of the video", "window": "optional. Without it the page replaces the one that Alfred opened before on the same site, so an earlier song or video stops, or else opens in a new tab. 'new' keeps the earlier page open too, only if the user asks for both. A browser_window number from open_windows_front_first: the current tab of that window shows the page"}, "confirmation": "never"},
+    "open_target": {"description": "Open an app, a Steam game, an existing local file/folder, or an HTTP(S) website. With app, open the file, folder or website in that app, for example a project folder in a code editor.", "args": {"target": "app name, exact path or URL", "app": "optional name of the installed app that should open the target", "window": "optional for a website, as in open_youtube_video"}, "confirmation": "conditional"},
     "download_file": {"description": "Start a tracked background download from a direct HTTP(S) URL; report progress by job ID and announce completion.", "args": {"url": "direct file URL", "destination": "absolute new file path", "sha256": "optional expected SHA-256 checksum"}, "confirmation": "always"},
+    "list_browser_tabs": {"description": "List the tabs of the user's own open browser windows with their numbers and titles, from left to right.", "args": {}, "confirmation": "never"},
+    "close_browser_tabs": {"description": "Close one or more tabs of the user's own browser, for example those with something that Alfred opened earlier. First list_browser_tabs. This is the way to stop a video or song that plays in a tab.", "args": {"tabs": "list of tab numbers from list_browser_tabs"}, "confirmation": "conditional"},
     "list_windows": {"description": "List visible running windows with exact process IDs, names and titles.", "args": {}, "confirmation": "never"},
     "list_processes": {"description": "List running processes with names and process IDs, including those without visible windows.", "args": {}, "confirmation": "never"},
     "list_installed_apps": {"description": "List apps detected from Windows Start menu shortcuts.", "args": {}, "confirmation": "never"},
-    "close_window": {"description": "Force close a selected window; unsaved work can be lost. First list_windows.", "args": {"pid": "integer from list_windows", "name": "exact process name from list_windows"}, "confirmation": "always"},
+    "close_window": {"description": "Force a program to end that does not react any more; all its windows and tabs are lost with their unsaved work. Otherwise use window_control, and close_browser_tabs for tabs. First list_windows.", "args": {"pid": "integer from list_windows", "name": "exact process name from list_windows"}, "confirmation": "always"},
     "play_music": {"description": "Play a song, artist, playlist or genre in YouTube Music.", "args": {"query": "music request"}, "confirmation": "never"},
     "music_control": {"description": "Control media playback or volume.", "args": {"operation": "next|previous|pause|resume|mute|unmute|volume_up|volume_down|volume_status"}, "confirmation": "never"},
     "set_volume": {"description": "Set system volume to an exact percentage from 0 to 100.", "args": {"percent": "number 0..100"}, "confirmation": "never"},
@@ -128,6 +147,16 @@
     "select_audio_output": {"description": "Switch the Windows default playback device to an exact ID from list_audio_outputs.", "args": {"device_id": "exact audio device ID"}, "confirmation": "always"},
     "network_diagnostics": {"description": "Resolve a host and test whether a TCP port is reachable.", "args": {"host": "domain or IP", "port": "integer 1..65535, default 443"}, "confirmation": "never"},
     "local_network_info": {"description": "List local network interfaces and IP addresses without contacting the internet.", "args": {}, "confirmation": "never"},
+    "ask_codex": {"description": "Give Codex CLI a task on this computer that the other actions cannot do. It works in the background and Alfred announces the result.", "args": {"task": "complete, self-contained task with exact paths and names"}, "confirmation": "always"},
+    "codex_status": {"description": "Tell whether Codex is still working on a handed-over task.", "args": {}, "confirmation": "never"},
+    "stop_codex": {"description": "Stop a learned script that still runs in the background, or Codex. Stop the task that was handed over to Codex.", "args": {}, "confirmation": "never"},
+    "recall_conversations": {"description": "Search all earlier conversations with the user, also those of other days, for what was said, done, opened or decided.", "args": {"query": "what to find out, in full words, with the time if known"}, "confirmation": "never"},
+    "list_skills": {"description": "List learned skills with IDs, goals and inputs.", "args": {}, "confirmation": "never"},
+    "run_learned_script": {"description": "Run a script learned from an earlier task, with new input values.", "args": {"script": "exact script name from list_skills or known_recipe", "inputs": "object with a value for every input of the script"}, "confirmation": "always"},
+    "voice_learning_status": {"description": "Show which words speech recognition misheard and what they mean, and how many recordings of the user's voice are stored for training.", "args": {}, "confirmation": "never"},
+    "forget_voice_correction": {"description": "Forget one learned mistake of speech recognition that is wrong.", "args": {"heard": "exact heard text from voice_learning_status"}, "confirmation": "never"},
+    "delete_voice_recordings": {"description": "Permanently delete all stored recordings of the user's voice. The learned mistakes stay.", "args": {}, "confirmation": "always"},
+    "forget_skill": {"description": "Forget one learned skill, for example if it does the wrong thing.", "args": {"id": "exact ID from list_skills"}, "confirmation": "always"},
     "create_reminder": {"description": "Schedule an exact local reminder that Alfred will announce.", "args": {"text": "reminder message", "at": "ISO local date/time or omit", "seconds_from_now": "positive number or omit"}, "confirmation": "never"},
     "list_reminders": {"description": "List pending local reminders with IDs and due times.", "args": {}, "confirmation": "never"},
     "cancel_reminder": {"description": "Cancel one reminder using an exact ID from list_reminders.", "args": {"id": "exact reminder ID"}, "confirmation": "always"},

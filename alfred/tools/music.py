@@ -1,4 +1,5 @@
 import ctypes
+import json
 import re
 import subprocess
 import time
@@ -161,7 +162,7 @@ class MusicTool(Tool):
             query = (
                 context.routed_query
                 if context.routed_tool_name == "music" and context.routed_query
-                else self.extract_music_query(text)
+                else text.strip(" ?!.")
             )
             target = self.open_music(context, query)
             reply_text = self.build_music_reply(language, query, target)
@@ -172,30 +173,6 @@ class MusicTool(Tool):
                 else f"I could not open YouTube Music in the browser: {e}"
             )
         return ToolResult(handled=True, reply_text=reply_text)
-
-    def extract_music_query(self, text: str) -> str:
-        patterns = [
-            r"^(?:play me|play|put on|turn on|start)\s*(.*)",
-            r"^(?:включи|поставь)\s*(.*)",
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, text, flags=re.IGNORECASE)
-            if match:
-                query = match.group(1).strip(" ?!.,")
-                query = re.sub(
-                    r"^(?:song|track|music|radio|playlist|something|anything|some)\s+",
-                    "",
-                    query,
-                    flags=re.IGNORECASE,
-                )
-                query = re.sub(
-                    r"^(?:песню|трек|музыку|что-нибудь|что то|что-то)\s+",
-                    "",
-                    query,
-                    flags=re.IGNORECASE,
-                )
-                return query.strip(" ?!.,")
-        return text.strip(" ?!.")
 
     def normalize_music_query(self, context: ToolContext, query: str) -> str:
         prompt = (
@@ -214,6 +191,18 @@ class MusicTool(Tool):
             return fixed_query or query
         except Exception:
             return query
+
+    def find_youtube_videos(self, context: ToolContext, query: str) -> list[tuple[str, str]]:
+        """Video IDs and titles in the order of the search results."""
+        html = context.fetch_url(f"https://www.youtube.com/results?search_query={quote_plus(query)}")
+        found = {}
+        for video_id, title in re.findall(
+                r'"videoRenderer":\{"videoId":"([\w-]{11})".{0,4000}?"title":\{"runs":\[\{"text":("(?:[^"\\]|\\.)*")',
+                html, flags=re.DOTALL):
+            found.setdefault(video_id, json.loads(title))
+        if not found:
+            found = {video_id: "" for video_id in re.findall(r'"videoId":"([\w-]{11})"', html)}
+        return list(found.items())
 
     def get_first_youtube_video_id(self, context: ToolContext, query: str):
         html = context.fetch_url(f"https://www.youtube.com/results?search_query={quote_plus(query)}")

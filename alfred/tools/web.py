@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import quote_plus, unquote, urlsplit
 from xml.etree import ElementTree
 
+from alfred.task_loop import NewerRequests, TaskSuperseded
 from alfred.tooling import AssistantOutput, Tool, ToolContext, ToolResult
 from alfred.vane_search import VaneAnswer, VaneSearchClient
 
@@ -94,6 +95,47 @@ def find_source_quote(
     return None
 
 
+# wttr.in describes the weather in English even when asked for Russian. Its codes come from World Weather Online.
+_RUSSIAN_WEATHER = {
+    "ясно": (113,),
+    "переменная облачность": (116,),
+    "облачно": (119,),
+    "пасмурно": (122,),
+    "дымка": (143,),
+    "туман": (248,),
+    "туман с изморозью": (260,),
+    "местами дождь": (176, 293, 299, 305),
+    "морось": (263, 266),
+    "ледяная морось": (185, 281, 284),
+    "небольшой дождь": (296, 353),
+    "дождь": (302,),
+    "сильный дождь": (308, 356),
+    "ливень": (359,),
+    "ледяной дождь": (311, 314),
+    "мокрый снег": (182, 317, 320, 362, 365),
+    "местами снег": (179, 323, 329, 335),
+    "небольшой снег": (326, 368),
+    "снег": (332,),
+    "сильный снег": (338, 371),
+    "позёмка": (227,),
+    "метель": (230,),
+    "ледяная крупа": (350, 374, 377),
+    "местами гроза": (200,),
+    "дождь с грозой": (386, 389),
+    "снег с грозой": (392, 395),
+}
+_RUSSIAN_WEATHER_BY_CODE = {str(code): text for text, codes in _RUSSIAN_WEATHER.items() for code in codes}
+
+
+def describe_weather(entry: dict, language: str) -> str:
+    english = (entry.get("weatherDesc") or [{"value": ""}])[0]["value"].strip()
+    return _RUSSIAN_WEATHER_BY_CODE.get(str(entry.get("weatherCode")), english) if language == "ru" else english
+
+
+def _spoken_degrees(value) -> str:
+    return str(value).replace("-", "минус ")
+
+
 def has_explicit_date_or_time(text: str) -> bool:
     return bool(re.search(
         r"\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b"
@@ -152,9 +194,11 @@ class WebTool(Tool):
                     self.last_weather_location = location
                     reply_text = self._get_weather_report(context, location, language, day_offset)
             else:
-                reply_text = self.search_and_answer(context, text)
+                reply_text = self.answer_unless_stopped(context, text)
                 if reply_text is None:
                     reply_text = "Что именно найти в интернете?" if language == "ru" else "What should I look up online?"
+        except TaskSuperseded:
+            raise
         except Exception as e:
             print(f"[WEB] Request failed: {e}")
             reply_text = (
@@ -164,7 +208,21 @@ class WebTool(Tool):
             )
         return ToolResult(handled=True, reply_text=reply_text)
 
-    def search_and_answer(self, context: ToolContext, text: str, *, automatic: bool = False) -> str | None:
+    def answer_unless_stopped(self, context: ToolContext, text: str, *, automatic: bool = False) -> str | None:
+        """Search, but give up as soon as the user stops or replaces the question."""
+        newer = NewerRequests(context, text)
+
+        def check() -> None:
+            if newer.replace_task():
+                raise TaskSuperseded("Поиск в интернете остановлен, ответа не было." if context.language == "ru"
+                                     else "The web search was stopped, no answer was given.")
+
+        answer = self.search_and_answer(context, text, automatic=automatic, check=check)
+        check()
+        return answer
+
+    def search_and_answer(self, context: ToolContext, text: str, *, automatic: bool = False,
+                          check=lambda: None) -> str | None:
         plan = self._plan_search(context, text)
         query = plan.query
         if not query:
@@ -191,6 +249,7 @@ class WebTool(Tool):
         attempted_queries = []
         source_titles = []
         for attempt_index in range(2):
+            check()
             attempted_queries.append(query)
             print(f"[WEB] Searching internally for: {query}")
             results = self._search_web(context, query, region="ru-ru" if context.language == "ru" else "us-en")
@@ -199,6 +258,7 @@ class WebTool(Tool):
                 context, results, question=text, evidence_needed=plan.evidence_needed,
                 answer_kind=plan.answer_kind,
             )
+            check()
             attempt = self._answer_from_web_results(
                 context, text, results, query=query, page_evidence=page_evidence,
                 evidence_needed=plan.evidence_needed, answer_kind=plan.answer_kind,
@@ -208,6 +268,7 @@ class WebTool(Tool):
             opened_url = page_evidence.partition("\n")[0].removeprefix("Source: ").strip()
             alternatives = [result for result in results if result.get("url") != opened_url]
             if opened_url and alternatives:
+                check()
                 alternate_evidence = self._fetch_page_evidence(
                     context, alternatives, question=text, evidence_needed=plan.evidence_needed,
                     answer_kind=plan.answer_kind,
@@ -373,15 +434,15 @@ class WebTool(Tool):
 
         if day_offset <= 0:
             current = data["current_condition"][0]
-            weather_desc = current["weatherDesc"][0]["value"]
+            weather_desc = describe_weather(current, language)
             temp_c = current["temp_C"]
             feels_like_c = current["FeelsLikeC"]
             humidity = current["humidity"]
             wind_kph = current["windspeedKmph"]
             if language == "ru":
                 return (
-                    f"По данным wttr.in, текущая погода в {location}: {weather_desc}, "
-                    f"температура {temp_c} градусов Цельсия, ощущается как {feels_like_c}, "
+                    f"По данным wttr.in, {location} сейчас: {weather_desc}, "
+                    f"температура {_spoken_degrees(temp_c)}, ощущается как {_spoken_degrees(feels_like_c)}, "
                     f"влажность {humidity} процентов, ветер {wind_kph} километров в час."
                 )
             return (
@@ -399,7 +460,7 @@ class WebTool(Tool):
         forecast = forecast_days[day_offset]
         hourly = forecast.get("hourly", [])
         midday = hourly[len(hourly) // 2] if hourly else {}
-        weather_desc = (midday.get("weatherDesc") or [{"value": ""}])[0]["value"]
+        weather_desc = describe_weather(midday, language)
         max_temp_c = forecast.get("maxtempC", "")
         min_temp_c = forecast.get("mintempC", "")
         avg_temp_c = forecast.get("avgtempC", "")
@@ -413,8 +474,8 @@ class WebTool(Tool):
         if language == "ru":
             day_label = "завтра" if day_offset == 1 else "послезавтра"
             return (
-                f"По данным wttr.in, погода в {location} на {day_label}, {forecast_date}: {weather_desc}, "
-                f"максимум {max_temp_c}, минимум {min_temp_c}, в среднем {avg_temp_c}, "
+                f"По данным wttr.in, {location}, {day_label}: {weather_desc}, "
+                f"температура от {_spoken_degrees(min_temp_c)} до {_spoken_degrees(max_temp_c)}, "
                 f"влажность {humidity} процентов, ветер {wind_kph} километров в час."
             )
         return (

@@ -24,6 +24,9 @@ class ToolContext:
     assistant_control: Callable[..., None] | None = None
     event_out_queue: Any = None
     web_search_announced: bool = False
+    turn: Any = None
+    memory: str = ""
+    surroundings: Any = None
     routed_intent: str | None = None
     routed_tool_name: str | None = None
     routed_query: str | None = None

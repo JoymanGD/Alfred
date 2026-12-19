@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 import sounddevice as sd
 import torch
-from faster_whisper import WhisperModel
 
 
 KNOCK_DIR = Path(__file__).resolve().parent
@@ -28,6 +27,21 @@ VAD_THRESHOLD = 0.35
 WHISPER_MODEL = os.getenv("ALFRED_KNOCK_WHISPER_MODEL", "tiny").strip() or "tiny"
 WHISPER_DEVICE = os.getenv("ALFRED_KNOCK_WHISPER_DEVICE", "cpu").strip() or "cpu"
 WHISPER_COMPUTE_TYPE = os.getenv("ALFRED_KNOCK_WHISPER_COMPUTE_TYPE", "int8").strip() or "int8"
+# whisper:      Whisper transcribes everything that is said and looks for the phrase.
+# hybrid:       openWakeWord waits for "Alfred", then Whisper checks the whole phrase.
+# openwakeword: openWakeWord decides alone, so its model has to know the whole phrase.
+KNOCK_BACKEND = os.getenv("ALFRED_KNOCK_BACKEND", "whisper").strip().lower() or "whisper"
+WAKEWORD_FOLDER = Path(os.getenv("ALFRED_MODELS_DIR") or PROJECT_ROOT / ".local_services" / "models") / "wakeword"
+WAKEWORD_MODELS = [
+    path.strip() for path in os.getenv("ALFRED_KNOCK_WAKEWORD_MODELS", "").split(",") if path.strip()
+] or [str(WAKEWORD_FOLDER / "alfred.onnx")]
+# In hybrid mode a false alarm only costs one Whisper check, so the threshold can be lower.
+WAKEWORD_THRESHOLD = max(0.05, min(1.0, float(
+    os.getenv("ALFRED_KNOCK_WAKEWORD_THRESHOLD", "").strip() or ("0.3" if KNOCK_BACKEND == "hybrid" else "0.5"))))
+WAKEWORD_BLOCK_SIZE = 1280  # 80 ms, the frame openWakeWord expects
+WAKEWORD_COOLDOWN_SECONDS = 3.0
+HYBRID_HISTORY_SECONDS = 3.0  # the phrase begins before the name that is detected
+HYBRID_TAIL_SECONDS = 0.4  # the detector may fire before the name has ended
 USE_HOTWORDS = os.getenv("ALFRED_KNOCK_USE_HOTWORDS", "").strip().lower() in {
     "1",
     "true",
@@ -325,7 +339,66 @@ def start_alfred_if_needed() -> None:
     )
 
 
-def load_models():
+def load_wakeword_model():
+    """Load openWakeWord, or return None so that Whisper is used instead."""
+    if KNOCK_BACKEND not in {"openwakeword", "hybrid"}:
+        return None
+    # The package does not include the two shared networks, so they are kept next to the wake word models.
+    features = {
+        "melspec_model_path": str(WAKEWORD_FOLDER / "melspectrogram.onnx"),
+        "embedding_model_path": str(WAKEWORD_FOLDER / "embedding_model.onnx"),
+    }
+    missing = [path for path in (*WAKEWORD_MODELS, *features.values()) if not Path(path).is_file()]
+    if missing:
+        write_log(f"Wake word files are missing: {missing}. Run setup_models.bat --only wakeword. Using Whisper.")
+        return None
+    try:
+        from openwakeword.model import Model
+
+        model = Model(wakeword_models=WAKEWORD_MODELS, inference_framework="onnx", **features)
+    except Exception as exc:
+        write_log(f"openWakeWord is unavailable: {exc}. Using Whisper.")
+        return None
+    write_log(f"openWakeWord loaded: {', '.join(WAKEWORD_MODELS)}")
+    return model
+
+
+def wakeword_loop(model, asr_model=None) -> None:
+    """React to the wake word. With ``asr_model`` Whisper has to confirm the whole phrase first."""
+    write_log("Listener ready.")
+    quiet_until = 0.0
+    block_seconds = WAKEWORD_BLOCK_SIZE / SAMPLE_RATE
+    history = deque(maxlen=int(HYBRID_HISTORY_SECONDS / block_seconds))
+    with sd.InputStream(
+        channels=1,
+        samplerate=SAMPLE_RATE,
+        dtype="int16",
+        blocksize=WAKEWORD_BLOCK_SIZE,
+    ) as stream:
+        while True:
+            block, _ = stream.read(WAKEWORD_BLOCK_SIZE)
+            pcm = block[:, 0].copy()
+            history.append(pcm)
+            scores = model.predict(pcm)
+            name, score = max(scores.items(), key=lambda item: item[1])
+            if score < WAKEWORD_THRESHOLD or time.monotonic() < quiet_until:
+                continue
+            write_log(f"Wake word {name} detected, score={score:.2f}")
+            if asr_model is not None:
+                tail = [stream.read(WAKEWORD_BLOCK_SIZE)[0][:, 0].copy()
+                        for _ in range(round(HYBRID_TAIL_SECONDS / block_seconds))]
+                audio = np.concatenate([*history, *tail]).astype(np.float32) / 32768.0
+                history.clear()
+                confirmed = hears_knock_phrase(asr_model, audio)
+            else:
+                confirmed = True
+            model.reset()
+            if confirmed:
+                quiet_until = time.monotonic() + WAKEWORD_COOLDOWN_SECONDS
+                start_alfred_if_needed()
+
+
+def load_vad_model():
     write_log("Loading Silero VAD...")
     vad_model, _ = torch.hub.load(
         repo_or_dir="snakers4/silero-vad",
@@ -333,6 +406,11 @@ def load_models():
         force_reload=False,
     )
     write_log("Silero VAD loaded.")
+    return vad_model
+
+
+def load_asr_model():
+    from faster_whisper import WhisperModel
 
     write_log(
         f"Loading Whisper model={WHISPER_MODEL} device={WHISPER_DEVICE} compute_type={WHISPER_COMPUTE_TYPE}..."
@@ -343,10 +421,10 @@ def load_models():
         compute_type=WHISPER_COMPUTE_TYPE,
     )
     write_log("Whisper loaded.")
-    return vad_model, asr_model
+    return asr_model
 
 
-def transcribe_audio(asr_model: WhisperModel, audio: np.ndarray) -> tuple[str, list[str]]:
+def transcribe_audio(asr_model, audio: np.ndarray) -> tuple[str, list[str]]:
     common_kwargs = {
         "beam_size": 1,
         "best_of": 1,
@@ -381,6 +459,29 @@ def transcribe_audio(asr_model: WhisperModel, audio: np.ndarray) -> tuple[str, l
         key=candidate_match_score,
     )
     return best, candidates
+
+
+def hears_knock_phrase(asr_model, audio: np.ndarray) -> bool:
+    text, candidates = transcribe_audio(asr_model, audio)
+    if not text:
+        write_log("Recognized empty text.")
+        return False
+
+    normalized = normalize_phrase(text)
+    match_count = sum(1 for candidate in candidates if is_knock_phrase(candidate))
+    matched, score, prefix_score, name_score = wake_match_details(text)
+    write_log(
+        f"Recognized: '{text}' normalized='{normalized}' score={score:.2f} "
+        f"prefix_score={prefix_score:.2f} name_score={name_score:.2f} "
+        f"matching_candidates={match_count}/{len(candidates)} candidates={candidates}"
+    )
+    if matched and match_count < REQUIRED_MATCHING_CANDIDATES:
+        write_log(
+            "Wake phrase rejected: insufficient matching candidates "
+            f"({match_count} < {REQUIRED_MATCHING_CANDIDATES})."
+        )
+        return False
+    return matched
 
 
 def listen_loop(vad_model, asr_model) -> None:
@@ -434,26 +535,7 @@ def listen_loop(vad_model, asr_model) -> None:
             if len(audio) < min_speech_samples:
                 continue
 
-            text, candidates = transcribe_audio(asr_model, audio)
-            if not text:
-                write_log("Recognized empty text.")
-                continue
-
-            normalized = normalize_phrase(text)
-            match_count = sum(1 for candidate in candidates if is_knock_phrase(candidate))
-            matched, score, prefix_score, name_score = wake_match_details(text)
-            write_log(
-                f"Recognized: '{text}' normalized='{normalized}' score={score:.2f} "
-                f"prefix_score={prefix_score:.2f} name_score={name_score:.2f} "
-                f"matching_candidates={match_count}/{len(candidates)} candidates={candidates}"
-            )
-            if matched:
-                if match_count < REQUIRED_MATCHING_CANDIDATES:
-                    write_log(
-                        "Wake phrase rejected: insufficient matching candidates "
-                        f"({match_count} < {REQUIRED_MATCHING_CANDIDATES})."
-                    )
-                    continue
+            if hears_knock_phrase(asr_model, audio):
                 start_alfred_if_needed()
 
 
@@ -473,10 +555,15 @@ def main() -> None:
 
     acquire_lock()
     try:
-        vad_model, asr_model = load_models()
+        wakeword_model = load_wakeword_model()
+        vad_model = load_vad_model() if wakeword_model is None else None
+        asr_model = load_asr_model() if wakeword_model is None or KNOCK_BACKEND == "hybrid" else None
         while True:
             try:
-                listen_loop(vad_model, asr_model)
+                if wakeword_model is not None:
+                    wakeword_loop(wakeword_model, asr_model)
+                else:
+                    listen_loop(vad_model, asr_model)
             except Exception as exc:
                 write_log(f"Listener error: {exc}. Restarting audio loop.")
                 time.sleep(1.0)

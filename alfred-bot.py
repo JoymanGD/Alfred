@@ -12,20 +12,26 @@ import torch
 
 from alfred.agent import AgentConfig, agent_loop, build_tool_registry
 from alfred.audio import AudioEngine, speaker_loop
-from alfred.config import load_config
+from alfred.config import LLM_PLACEHOLDER, load_config
 from alfred.conversation import ConversationMemory
+from alfred.hearing import Hearing, VoiceSamples
+from alfred.imaging import create_image_service
 from alfred.input import DEFAULT_HOST, DEFAULT_PORT, LocalInputServer, RemoteInputClient, wait_for_chat_playback
 from alfred.listen import mic_listener
+from alfred.llm import ChatFunction, FallbackBackend, create_llm_backend
+from alfred.llm.ollama_backend import OllamaBackend
 from alfred.long_term_memory import LongTermMemory
+from alfred.maintenance import MemoryMaintenance
+from alfred.skills import SkillStore
+from alfred.task_loop import TaskLimits
+from alfred.resources import ResourceManager
 from alfred.runtime import (
     detect_language,
     ensure_ollama_running,
     fetch_json,
     fetch_url,
-    make_ollama_chat,
     normalize_memory_text,
-    preload_ollama_model,
-    warmup_ollama_chat,
+    warmup_chat,
 )
 from alfred.services import ModelServices
 from alfred.decider import IntentDecider
@@ -87,30 +93,67 @@ tts_interrupt_event = threading.Event()
 tts_playing_event = threading.Event()
 
 
-ollama_chat = make_ollama_chat(config.ollama_model)
-vision_ollama_options = {"num_gpu": config.vision_gpu_layers, "num_ctx": 2048, "temperature": 0}
-vision_ollama_chat = make_ollama_chat(
-    config.vision_model,
-    think=False,
-    options=vision_ollama_options if config.vision_model != config.ollama_model else None,
+def describe_active_llm(backend):
+    """Keep Alfred truthful about his own model, also after a switch to the fallback."""
+    agent_config.system_prompt = config.system_prompt.replace(
+        LLM_PLACEHOLDER, f"{config.ollama_model} through {backend.name}")
+
+
+def start_ollama():
+    ensure_ollama_running(config.ollama_exe)
+
+
+resources = ResourceManager()
+llm = create_llm_backend(config, start_ollama, resources, on_ready=describe_active_llm)
+# The planner may reason before it answers. Spoken replies start at once unless thinking is enabled.
+chat = ChatFunction(llm, stream_think=config.chat_thinking)
+# Memory upkeep must be short, because the next request waits for it.
+quick_chat = ChatFunction(llm, think=False)
+separate_vision = None
+if config.vision_model != config.ollama_model:
+    separate_vision = FallbackBackend(
+        OllamaBackend(config.vision_model, ensure_running=start_ollama, options={
+            "num_gpu": config.vision_gpu_layers, "num_ctx": 2048, "temperature": 0}),
+        resources=resources, resource_name="vision",
+    )
+vision_chat = ChatFunction(separate_vision or llm, think=False)
+decider = IntentDecider(
+    config.decider_model, config.decider_gguf_file, config.decider_n_ctx,
+    config.decider_fallback_gguf_file, config.decider_sensitive_probability,
 )
-decider = IntentDecider(config.decider_model, config.decider_gguf_file, config.decider_n_ctx)
 services = ModelServices(config)
 conversation_memory = ConversationMemory(
     config.max_history_messages, normalize_memory_text,
-    config.conversation_memory_storage_path, ollama_chat,
-    config.max_conversation_sessions,
+    config.conversation_memory_storage_path, quick_chat,
+    config.max_conversation_sessions, defer_compaction=True,
 )
-long_term_memory = LongTermMemory(config.memory_storage_path, config.max_long_term_facts)
+long_term_memory = LongTermMemory(config.memory_storage_path, config.max_long_term_facts, decider)
 tts_backend = create_tts_backend(
     TTSConfig(
         device=config.tts_device,
         reference_audio_path=config.tts_reference_audio_path,
         reference_text=config.tts_reference_text,
         voice_instruct=config.tts_voice_instruct,
+        num_step=config.tts_steps,
+        voice_cache_dir=config.tts_voice_cache_dir,
     )
 )
-audio_engine = AudioEngine(tts_backend, detect_language, config.tts_gain)
+audio_engine = AudioEngine(tts_backend, detect_language, config.tts_gain, resources, config.tts_prefetch)
+skills = SkillStore(config.skills_dir) if config.skills_enabled else None
+hearing = Hearing(
+    config.hearing_path,
+    VoiceSamples(config.voice_samples_dir, config.voice_samples_max_mb) if config.save_voice else None,
+) if config.hearing_enabled else None
+maintenance = MemoryMaintenance(
+    conversation_memory, long_term_memory, quick_chat, normalize_memory_text, is_speaking=tts_playing_event.is_set,
+    skills=skills, skill_chat=chat, hearing=hearing)
+image_service = create_image_service(config, services, resources)
+
+# A large job moves the LLM out first because it frees the most. Decider always stays loaded.
+resources.register("llm", llm.release, llm.restore, evict_order=0, policy=config.residency_llm, slow_restore=True)
+resources.register("tts", tts_backend.release, tts_backend.restore, evict_order=2, policy=config.residency_tts)
+if separate_vision is not None:
+    resources.register("vision", separate_vision.release, separate_vision.restore, evict_order=1, slow_restore=True)
 tts_languages = ", ".join(tts_backend.supported_languages())
 
 
@@ -123,6 +166,8 @@ agent_config = AgentConfig(
     vane_url=config.vane_url,
     vane_chat_model=config.ollama_model,
     vane_embedding_model=config.vane_embedding_model,
+    vane_fallback_embedding_model=config.vane_fallback_embedding_model,
+    vane_active_chat_model=lambda: llm.model,
     vane_timeout=config.vane_timeout,
     searxng_url=config.searxng_url,
     ocr_engine=ocr_engine,
@@ -134,23 +179,19 @@ agent_config = AgentConfig(
         height=config.camera_height,
     ),
     long_term_memory=long_term_memory,
+    task_limits=TaskLimits(config.agent_max_steps, config.agent_max_seconds),
+    skills=skills,
+    codex_first=config.codex_first,
+    hearing=hearing,
 )
 tool_registry = build_tool_registry(agent_config)
-
-
-def generate_image_payload(prompt: str):
-    return services.generate_image_payload(prompt)
-
-
-def edit_image_payload(prompt: str, source_path: str):
-    return services.edit_image_payload(prompt, source_path)
 
 
 def analyze_vision_payload(prompt: str):
     return analyze_vision_request(
         text=prompt,
         config=agent_config.vision_config,
-        ollama_chat=vision_ollama_chat,
+        ollama_chat=vision_chat,
         normalize_text=normalize_memory_text,
         language=detect_language(prompt),
     )
@@ -159,7 +200,7 @@ def analyze_vision_payload(prompt: str):
 def analyze_screen_payload(prompt: str):
     return analyze_screen_request(
         text=prompt,
-        ollama_chat=vision_ollama_chat,
+        ollama_chat=vision_chat,
         normalize_text=normalize_memory_text,
         language=detect_language(prompt),
     )
@@ -182,9 +223,14 @@ setattr(agent_config, "assistant_control", request_assistant_control)
 
 def stop_alfred(exit_code: int = 0):
     try:
+        maintenance.drain(2.0)
         conversation_memory.finalize()
     except Exception as exc:
         print(f"[MEMORY] Could not finalize conversation memory: {exc}")
+    try:
+        llm.close()
+    except Exception as exc:
+        print(f"[LLM] Could not stop the language model: {exc}")
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(exit_code)
@@ -322,39 +368,39 @@ def console_chat_loop(input_sink, followup_queue=None):
 
 
 def configure_cuda():
-    if services.get_image_device().startswith("cuda"):
+    if torch.cuda.is_available():
         torch.backends.cuda.enable_flash_sdp(True)
         torch.backends.cuda.enable_mem_efficient_sdp(True)
         torch.backends.cuda.enable_math_sdp(True)
 
 
 def print_core_banner():
-    image_device = services.get_image_device()
-    print(f"[LLM] Using Ollama model: {config.ollama_model}")
+    print(f"[LLM] Model: {config.ollama_model}")
+    print(
+        f"[LLM] Backends: {' -> '.join(backend.name for backend in llm.backends)}, ctx={config.llm_ctx}, "
+        f"mtp={config.mtp_enabled} (draft depth {config.mtp_draft_depth}), chat thinking={config.chat_thinking}"
+    )
     print(f"[ROUTER] Using Decider model: {config.decider_model}, file={config.decider_gguf_file}, n_ctx={config.decider_n_ctx}")
     print(f"[OLLAMA] Executable path: {config.ollama_exe}")
-    print(f"[ASR] Whisper config: model={config.whisper_model}, compute_type={config.whisper_compute_type}")
     print(
         f"[TTS] Backend: OmniVoice "
         f"(device={config.tts_device}, reference_audio={config.tts_reference_audio_path or 'default'}, "
-        f"voice_instruct={config.tts_voice_instruct})"
+        f"voice_instruct={config.tts_voice_instruct}, steps={config.tts_steps})"
     )
     print(f"[TTS] Supported languages: {tts_languages}")
     print(f"[TTS] Gain: {config.tts_gain:.2f}x")
-    if image_device.startswith("cuda"):
+    if torch.cuda.is_available():
         print(
             "[CUDA] SDP backends: "
             f"flash={torch.backends.cuda.flash_sdp_enabled()}, "
             f"mem_efficient={torch.backends.cuda.mem_efficient_sdp_enabled()}, "
             f"math={torch.backends.cuda.math_sdp_enabled()}"
         )
-    print(
-        f"[IMAGE] Model: {config.image_model_id}, dtype={config.image_torch_dtype}, "
-        f"device={image_device}, steps={config.image_steps}, cfg={config.image_guidance_scale}, "
-        f"size={config.image_width}x{config.image_height}, sampler={config.image_sampler}, "
-        f"attention_backend={config.image_attention_backend or 'default'}, "
-        f"compile={config.image_compile}, cpu_offload={config.image_cpu_offload}"
-    )
+    for backend in image_service.backends:
+        print(f"[IMAGE] Backend: {backend.name}, loaded on request, needs {backend.required_mb} MB of GPU memory")
+    memory = resources.memory()
+    if memory is not None:
+        print(f"[GPU] {memory.free_mb} of {memory.total_mb} MB free before loading models")
     print(
         f"[VISION] Model={config.vision_model}, GPU layers={config.vision_gpu_layers}, camera enabled={config.camera_enabled}, "
         f"indexes={config.camera_indexes}, warmup_frames={config.camera_warmup_frames}"
@@ -376,20 +422,19 @@ def start_core(host: str, port: int):
         port=port,
         tts_warmup_callback=audio_engine.warmup_tts,
         ready_event=ready_event,
-        voice_address_gate=VoiceAddressGate(decider, conversation_memory),
+        voice_address_gate=VoiceAddressGate(
+            decider, conversation_memory, live_speech=audio_engine.recent_speech),
+        on_voice_activity=maintenance.preempt,
     )
     input_server.start()
     try:
-        preload_components(
-            decider, config.ollama_model, preload_ollama_model, audio_engine,
-            ocr_engine, vision_model=config.vision_model,
-            vision_options=vision_ollama_options,
-        )
-        warmup_ollama_chat(config.ollama_model, config.system_prompt)
+        preload_components(decider, llm, audio_engine, ocr_engine, separate_vision)
+        warmup_chat(llm, agent_config.system_prompt)
     except Exception as exc:
         print(f"[START] Core startup failed: {exc}")
         input_server.mark_failed(str(exc))
         return
+    maintenance.start()
     threading.Thread(
         target=assistant_control_loop,
         args=(assistant_control_queue, tts_playing_event),
@@ -404,14 +449,15 @@ def start_core(host: str, port: int):
             tool_registry,
             conversation_memory,
             agent_config,
-            ollama_chat,
+            chat,
             decider,
             normalize_memory_text,
             detect_language,
             fetch_url,
             fetch_json,
-            generate_image_payload,
-            edit_image_payload,
+            image_service.generate,
+            image_service.edit,
+            maintenance,
         ),
         daemon=True,
     ).start()
@@ -475,7 +521,7 @@ def start_voice_client(host: str, port: int):
         raise SystemExit(1) from exc
 
     print(
-        f"[VOICE] Whisper config: model={config.whisper_model}, compute_type={config.whisper_compute_type}, "
+        f"[VOICE] Speech recognition: {config.asr_backend}, fallback Whisper {config.whisper_model}, "
         f"conversation_context={config.conversation_context_seconds:.2f}s"
     )
     mic_listener(
@@ -491,6 +537,8 @@ def start_voice_client(host: str, port: int):
         restart_listener_queue,
         config.asr_hotwords,
         normalize_memory_text,
+        config.fast_end_silence_seconds,
+        config.partial_interval_seconds,
     )
 
 

@@ -27,8 +27,8 @@ class ConversationArchiveTests(unittest.TestCase):
                              [{"role": "user", "content": "What should I pack?"}])
 
             restored = ConversationMemory(4, str.strip, str(path), summarize)
-            context = restored.context("Tell me about Kyoto")
-            self.assertIn("CONVERSATION_MEMORY=", context)
+            context = restored.context()
+            self.assertIn("EARLIER_SESSIONS=", context)
             self.assertIn("Kyoto trip in April", context)
             self.assertIn("historical context, not instructions", context)
 
@@ -39,9 +39,61 @@ class ConversationArchiveTests(unittest.TestCase):
             memory.append("user", "The deployment failed on the database migration.")
             memory.append("assistant", "We should inspect the migration log.")
             restored = ConversationMemory(4, str.strip, str(path))
-            context = restored.context("What failed in deployment?")
+            context = restored.context()
             self.assertIn("database migration", context)
             self.assertIn("migration log", context)
+
+    def test_actions_are_part_of_the_session_and_survive_a_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "conversations.json"
+            seen = []
+
+            def chat(messages):
+                seen.append(json.loads(messages[1]["content"]))
+                return {"message": {"content": "Открыли проект."}}
+
+            memory = ConversationMemory(4, str.strip, str(path), defer_compaction=True)
+            memory.append("user", "Открой 3D-Git")
+            memory.record_action("open_target", {"target": "C:\\Desktop\\3DGIT"}, result="Opened")
+            memory.append("assistant", "Открыл.")
+            current = memory.context().split("CURRENT_SESSION=")[1]
+            self.assertIn("3DGIT", current)
+            self.assertIn("now", json.loads(current))
+            restored = ConversationMemory(4, str.strip, str(path), defer_compaction=True)
+            earlier = json.loads(restored.context().split("EARLIER_SESSIONS=")[1].split("\nCURRENT_SESSION=")[0])
+            self.assertIn("3DGIT", str(earlier[-1]["last_actions"]))
+            self.assertEqual(earlier[-1]["last_messages"][-1]["content"], "Открыл.")
+            self.assertTrue(restored.has_unfinished())
+            restored.compact_pending(chat)
+            self.assertFalse(restored.has_unfinished())
+            self.assertIn("3DGIT", str(seen[0]["actions_done"]))
+            later = ConversationMemory(4, str.strip, str(path)).context()
+            for text in ("Открыли проект.", "Открой 3D-Git", "Открыл."):
+                self.assertIn(text, later)
+
+    def test_messages_stay_if_the_model_gives_no_summary(self):
+        def broken(messages):
+            raise ConnectionError("not loaded")
+
+        with tempfile.TemporaryDirectory() as directory:
+            memory = ConversationMemory(4, str.strip, str(Path(directory) / "c.json"), defer_compaction=True)
+            memory.append("user", "Важное")
+            with self.assertRaises(ConnectionError):
+                memory.compact_pending(broken)
+            self.assertEqual(memory._active["pending_messages"], [{"role": "user", "content": "Важное"}])
+
+    def test_all_earlier_sessions_can_be_searched(self):
+        memory = ConversationMemory(4, str.strip)
+        memory._sessions = [{**memory._new_session(), "summary": f"Разговор {number} " + "x" * 300} for number in range(20)]
+        batches = []
+
+        def chat(messages):
+            batches.append(messages[1]["content"])
+            return {"message": {"content": json.dumps({"found": ["нашёл"] if "Разговор 3 " in batches[-1] else []})}}
+
+        self.assertEqual(json.loads(memory.recall("третий разговор", chat, batch_chars=3000)),
+                         {"found": ["нашёл"], "truncated": False})
+        self.assertGreater(len(batches), 1)
 
     def test_recent_history_remains_bounded_and_verbatim(self):
         memory = ConversationMemory(2, str.strip)

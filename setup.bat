@@ -66,7 +66,7 @@ if not %errorlevel%==0 (
 )
 
 echo [SETUP] Installing Alfred dependencies...
-"%VENV_PYTHON%" -m pip install ollama sounddevice soundfile "numpy==1.26.4" torch torchvision torchaudio "diffusers>=0.40,<0.41" transformers accelerate safetensors faster-whisper omnivoice silero av ctranslate2 triton-windows langdetect "opencv-python==4.10.0.84" comtypes pillow "decider-ai[gguf]" "playwright==1.63.0" "pypdf==6.19.0" "rapidocr==3.9.2" onnxruntime "pycaw==20260927"
+"%VENV_PYTHON%" -m pip install ollama sounddevice soundfile "numpy==1.26.4" torch torchvision torchaudio "diffusers>=0.40,<0.41" transformers accelerate safetensors faster-whisper omnivoice silero av ctranslate2 triton-windows langdetect "opencv-python==4.10.0.84" comtypes pillow "decider-ai[gguf]" "playwright==1.63.0" "pypdf==6.19.0" "rapidocr==3.9.2" onnxruntime "pycaw==20260927" psutil
 if not %errorlevel%==0 (
     echo [ERROR] Failed to install one or more Python packages.
     pause
@@ -99,9 +99,9 @@ if not %errorlevel%==0 (
 echo [SETUP] Next steps:
 echo [SETUP] 1. Install and start Ollama.
 echo [SETUP] 2. Pull the main model: ollama pull hf.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced:Q4_K_M
-echo [SETUP] 3. The main Gemma 4 model also handles camera and screen input.
-echo [SETUP] 4. Decider downloads decider-4b v2.1 Q4_K_M on first start.
-echo [SETUP] 5. Run Alfred with start_alfred_core.bat
-echo [SETUP] 6. Run Alfred input with start_chat.bat or start_voice.bat
+echo [SETUP]    Ollama uses it as the fallback, and llama.cpp reads the same file.
+echo [SETUP] 3. Run setup_models.bat for llama.cpp, Decider v3, GigaAM, embeddings and FLUX.2 Klein.
+echo [SETUP] 4. Run Alfred with start_alfred_core.bat
+echo [SETUP] 5. Run Alfred input with start_chat.bat or start_voice.bat
 
 pause

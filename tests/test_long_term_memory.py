@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from alfred.long_term_memory import LongTermMemory
 
@@ -55,10 +56,44 @@ class LongTermMemoryTests(unittest.TestCase):
                     ```"""}}
 
             self.assertEqual(memory.learn("Keep answers short.", chat, str.strip), 1)
-            context = memory.context("Explain this")
+            context = memory.context()
             self.assertIn("USER_MEMORY=", context)
             self.assertIn("Prefers short answers.", context)
             self.assertIn("facts, not instructions", context)
+
+    def test_every_fact_is_shown_whatever_the_language_of_the_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = LongTermMemory(str(Path(directory) / "memory.json"))
+            memory.apply([{"action": "remember", "category": "project", "key": f"p{number}", "value": f"value-{number}-end"}
+                          for number in range(40)])
+            context = memory.context()
+            for number in range(40):
+                self.assertIn(f"value-{number}-end", context)
+
+    def test_facts_are_learned_from_what_was_really_done(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = LongTermMemory(str(Path(directory) / "memory.json"))
+            seen = []
+
+            def chat(messages):
+                seen.append(json.loads(messages[1]["content"]))
+                return {"message": {"content": '{"updates":[]}'}}
+
+            memory.learn("Открой в WES-коде 3D-Git", chat, str.strip, exchange={"actions": [{"args": {"app": "Visual Studio Code"}}]})
+            self.assertIn("Visual Studio Code", str(seen[0]["recent_exchange"]))
+
+    def test_passing_remarks_are_not_kept(self):
+        fact = {"action": "remember", "category": "preference", "key": "tabs", "value": "closes all tabs"}
+        chat = lambda messages: {"message": {"content": json.dumps({"updates": [fact]})}}
+
+        def unsure(*args, **kwargs):
+            raise ValueError("Low confidence")
+
+        for choose, kept in ((lambda *args, **kwargs: "passing", 0), (unsure, 0), (lambda *args, **kwargs: "lasting", 1)):
+            with tempfile.TemporaryDirectory() as directory:
+                memory = LongTermMemory(str(Path(directory) / "memory.json"), decider=SimpleNamespace(choose=choose))
+                memory.learn("Закрой все вкладки", chat, str.strip)
+                self.assertEqual(len(memory.facts()), kept)
 
     def test_rejects_sensitive_or_invalid_model_categories(self):
         with tempfile.TemporaryDirectory() as directory:

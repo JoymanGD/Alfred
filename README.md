@@ -1,62 +1,70 @@
 # Alfred
 
-Alfred is a local voice assistant for Windows. It combines speech recognition, a local LLM through Ollama, multilingual OmniVoice TTS, browser and desktop actions, web search, music playback through YouTube Music Web, image generation, and Codex CLI support for coding tasks.
+Alfred is a local voice assistant for Windows. It combines speech recognition, a local LLM through llama.cpp or Ollama, multilingual OmniVoice TTS, browser and desktop actions, web search, music playback through YouTube Music Web, image generation, and Codex CLI support for coding tasks.
 
 ## Features
 
 - Wake-word assistant with spoken replies
-- Local chat with Ollama
-- Two-level memory: permanent user facts plus compacted conversation summaries across sessions
+- Local chat that starts speaking while the reply is still being generated
+- Context of the current session, including what Alfred did, and of everything you shared before: facts about you and all earlier conversations
 - Camera and screen inspection with a dedicated local vision model
 - Web search, weather, and current-information lookups
+- Multi-step tasks: Alfred checks his own result, looks up what he does not know and tries another way
+- Understands vague and misheard requests from your apps, folders, open windows and the conversation instead of asking
+- Learned skills: a finished task is remembered and repeated quickly, also with other values
+- Help from Codex CLI, after your confirmation, for new complex tasks; Alfred keeps the script and repeats the task without Codex
 - Local planning with reusable task lists
 - Open apps, sites, browser searches, and search results
 - Send coding tasks to Codex CLI and hear a short spoken completion summary
 - Play and control music in YouTube Music Web
 - Control Alfred itself: restart or shut it down by voice
 - Shut down or restart the whole computer by voice
-- Generate or transform existing images with Z-Image-Turbo
+- Generate or transform existing images with FLUX.2 Klein or Z-Image-Turbo
 - Automatic TTS language switching based on the detected reply language
-- One-step Windows setup with `setup_alfred.bat`
+- One-step Windows setup with `setup.bat`
 - Lightweight background `knock listener` that can start Alfred on demand
 
 ## Models and AI Components
 
-- LLM: `hf.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced:Q4_K_M` via Ollama by default
-- Camera and screen use the main Gemma 4 model by default. To use a separate vision model, change `ALFRED_VISION_MODEL` in `start_alfred_core.bat` to an installed Ollama model that supports images.
-- Intent and action classification: `Mapika/decider-4b-GGUF`, `decider-4b-v2.1-Q4_K_M.gguf` via `decider-ai[gguf]`. Alfred loads it at startup and downloads it if needed (about 2.7 GB). It uses the Decider decision API, not Ollama chat. `setup.bat` builds CUDA support when `nvcc` is available.
-- Decider decides whether a message requests computer actions and selects the category for each step. Gemma 4 sees only the actions in that category, chooses a step, and receives its result before deciding again. The next step may use a different category. Wording is interpreted by the models; action selection does not search for command keywords in the user's message.
-- The action catalog is [`alfred/action_catalog.json`](alfred/action_catalog.json): 65 executable actions in 15 categories, including files, recoverable trash, documents and OCR, browser interaction, downloads, apps and windows, music and audio devices, network checks, reminders, clipboard, screen/camera, system information and Codex. Each action declares its arguments and confirmation policy. The executor validates paths, process IDs, URLs and operation names. Operations that may lose data or make broad changes require a separate confirmation naming the exact target; a different request cancels the pending action.
+- LLM: `Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced` Q4_K_M, in llama.cpp with MTP speculative decoding. Ollama is the fallback, and both read the same weights.
+- Camera and screen use the main Gemma 4 model by default. To use a separate vision model, set `ALFRED_VISION_MODEL` to an installed Ollama model that supports images.
+- Intent and action classification: `Mapika/decider-4b-GGUF`, `decider-4b-v3-Q4_K_M.gguf` via `decider-ai[gguf]`, with v2.1 as the fallback. It uses the Decider decision API, not Ollama chat. `setup.bat` builds CUDA support when `nvcc` is available.
+- Decider decides whether a message requests computer actions. Gemma 4 then sees all actions and a snapshot of the computer, chooses a step, and receives its result before deciding again. Wording is interpreted by the models; action selection does not search for command keywords in the user's message.
+- The action catalog is [`alfred/action_catalog.json`](alfred/action_catalog.json): 75 executable actions, including files, recoverable trash, documents and OCR, browser interaction, downloads, apps and windows, music and audio devices, network checks, reminders, clipboard, screen/camera, system information and Codex. Each action declares its arguments and confirmation policy. The executor validates paths, process IDs, URLs and operation names. Operations that may lose data or make broad changes require a separate confirmation naming the exact target; a different request cancels the pending action.
 - Questions about Alfred's abilities are answered from the current action catalog and registered tools. Alfred can delegate changes to his own project code to Codex after explicit confirmation; a question about this ability does not start Codex.
-- Main STT: `faster-whisper` with Whisper `small`
+- Main STT: GigaAM v4 RNN-T on the CPU, with Whisper `small` as the fallback
 - Knock listener STT: `faster-whisper` with Whisper `tiny` by default
 - VAD: `snakers4/silero-vad`
 - TTS: `OmniVoice`
-- Image generation: `Tongyi-MAI/Z-Image-Turbo`
+- Image generation: `black-forest-labs/FLUX.2-klein-4B`, with `Tongyi-MAI/Z-Image-Turbo` as the fallback
+
+`setup_models.bat` downloads and verifies these models. Until you run it, Alfred uses the fallbacks. [docs/alfred-2.0.md](docs/alfred-2.0.md) describes the streaming pipeline, GPU memory handling, all new settings and the benchmarks.
 
 For image-to-image, ask Alfred to change an existing picture and provide its full local file path, select an area of the screen, or use a fresh camera frame. Alfred uses Decider to distinguish this from creating a new image, asks for the source when it is missing, and saves the result as a separate `edited-*.png` file. Image models remain lazy-loaded.
 
-The core loads Decider, Gemma 4, OmniVoice, and document OCR with a fixed session voice before it accepts chat or voice input. It also runs a short Gemma 4 chat inference after loading OmniVoice, so the first real reply does not pay for cold inference setup. Z-Image-Turbo loads only on the first image request, so that first image takes longer. The voice client loads Silero VAD and Whisper ASR before opening the microphone. Clients wait for the core's `ready` status; a loading error is shown to the client instead of opening chat or the microphone. Ollama keeps Gemma 4 resident until the core is stopped.
+The core loads Decider, OmniVoice, Gemma 4 and document OCR before it accepts chat or voice input, and runs a short chat inference so the first real reply does not pay for cold setup. Alfred keeps the same voice between sessions. The image model loads on the first image request, so that first image takes longer; if GPU memory is short, the language model is moved out during the job and returns afterwards. The voice client loads Silero VAD and speech recognition before opening the microphone. Clients wait for the core's `ready` status; a loading error is shown to the client instead of opening chat or the microphone.
 
 ## Local web search
 
-Alfred can use a local Vane answer engine for web questions. Vane searches with SearXNG and uses the same Ollama chat model as Alfred. Alfred checks Vane's answer against the returned source excerpts. If Vane is unavailable or its answer is unsupported, Alfred searches through SearXNG directly and uses its existing grounded answer path. DuckDuckGo and Bing remain the final fallback. No user-message keyword rules select the search provider.
+Alfred can use a local Vane answer engine for web questions. Vane searches with SearXNG and uses the same chat model as Alfred. If Alfred runs on llama.cpp, register it in Vane once with `.venv\Scripts\python.exe scripts\configure_vane.py` while Vane is running. Alfred checks Vane's answer against the returned source excerpts. If Vane is unavailable or its answer is unsupported, Alfred searches through SearXNG directly and uses its existing grounded answer path. DuckDuckGo and Bing remain the final fallback. No user-message keyword rules select the search provider.
 
-On this Windows installation, the native SearXNG and Vane files are in the ignored `.local_services/` directory. `start_alfred_core.bat` starts SearXNG before core startup. Start Vane with `scripts\start_vane.bat` after SearXNG is ready. Vane listens only on `127.0.0.1:3000`; SearXNG listens only on `127.0.0.1:8080`. Both services need internet access for fresh search results. The native Vane installation needs Node.js and the `nomic-embed-text` Ollama model.
+On this Windows installation, the native SearXNG and Vane files are in the ignored `.local_services/` directory. `start_alfred_core.bat` starts SearXNG before core startup. Start Vane with `scripts\start_vane.bat` after SearXNG is ready. Vane listens only on `127.0.0.1:3000`; SearXNG listens only on `127.0.0.1:8080`. Both services need internet access for fresh search results. The native Vane installation needs Node.js and the `qwen3-embedding:0.6b` Ollama model; `nomic-embed-text` is used if it is missing.
 
 The configured endpoints can be changed with `ALFRED_VANE_URL` and `ALFRED_SEARXNG_URL`. `ALFRED_VANE_EMBED_MODEL` selects a locally configured Vane embedding model. Vane's search timeout is controlled by `ALFRED_VANE_TIMEOUT`.
 
 ## Action Catalog
 
-`alfred/action_catalog.json` lists the operations Alfred can actually execute. Each category has a semantic description; each action has a description, argument schema and confirmation policy. Decider chooses a category for each step, so Gemma receives a small action menu. A multi-step request can move between categories after observing a result. To add a new capability, add its catalog entry and executor implementation; new user phrasings of an existing capability need no code change.
+`alfred/action_catalog.json` lists the operations Alfred can actually execute. Each action has a description, argument schema and confirmation policy, and Gemma sees all of them at every step. The categories describe Alfred's abilities to Decider and group the actions. To add a new capability, add its catalog entry and executor implementation; new user phrasings of an existing capability need no code change.
 
-The catalog is deliberately finite: Alfred cannot carry out an operation simply because a model invents an action name. It can ask for clarification or explain that an operation is unavailable.
+The catalog is deliberately finite: Alfred cannot carry out an operation simply because a model invents an action name. It can ask for clarification or explain that an operation is unavailable. Within the catalog, Alfred keeps working on a task until it is done or a limit is reached; see [Long tasks](docs/alfred-2.0.md#long-tasks).
 
 Browser interaction uses an Alfred-managed Edge or Chrome window and profile. It cannot inspect tabs that were opened independently in the user's regular browser. Browser clicks, form filling and downloads ask for confirmation of the inspected element and page. Alfred's recoverable trash, text-edit undo records, browser profile and reminders are stored in `.alfred_state/` under the project. Direct file downloads run in the background; Alfred can report progress and announces completion or failure.
 
 Long-term user memory is also stored locally in `.alfred_state/long_term_memory.json`. Alfred extracts only durable, non-sensitive facts such as communication preferences and goals, updates corrected facts, and honors requests to forget them. Set `ALFRED_MEMORY_STORAGE_PATH` to change the file location or `ALFRED_MAX_LONG_TERM_FACTS` to change the default limit of 100 facts.
 
-Conversation memory is stored separately in `.alfred_state/conversation_memory.json`. Recent messages remain verbatim during the current session; completed turns are rolled into concise summaries, and relevant summaries from earlier sessions become context in future dialogues. Pending turns are saved before compaction so an interrupted process does not lose them. Set `ALFRED_CONVERSATION_MEMORY_PATH` to move the archive or `ALFRED_MAX_CONVERSATION_SESSIONS` to change the default limit of 100 sessions.
+Fact extraction and conversation summaries run in the pauses between requests, so they do not delay replies.
+
+Conversation memory is stored separately in `.alfred_state/conversation_memory.json`. Recent messages remain verbatim during the current session; completed turns are rolled into concise summaries, and the latest sessions become context in future dialogues. Alfred can search all older ones. Pending turns are saved before compaction so an interrupted process does not lose them. Set `ALFRED_CONVERSATION_MEMORY_PATH` to move the archive or `ALFRED_MAX_CONVERSATION_SESSIONS` to change the default limit of 100 sessions.
 
 The managed browser uses an installed Edge or Chrome executable; `ALFRED_BROWSER_EXECUTABLE` can point to another compatible browser path. The first browser request launches the controlled window. PDF extraction reads embedded text, while OCR handles text in local images. Reminders are kept on disk and announced while the Alfred core is running; overdue reminders are announced when the core starts again.
 
@@ -64,28 +72,28 @@ The managed browser uses an installed Edge or Chrome executable; `ALFRED_BROWSER
 
 Alfred uses OmniVoice for speech synthesis only.
 
-It switches languages in real time based on the detected reply language while keeping the same voice for the core session. If a detected language is unavailable in OmniVoice, Alfred falls back to the closest supported language and then to English.
+It switches languages in real time based on the detected reply language while keeping the same voice. The voice is saved in `.alfred_state/voice`; delete that folder to get a new one. If a detected language is unavailable in OmniVoice, Alfred falls back to the closest supported language and then to English.
 
 ## Language Support
 
-- Text conversation depends on the capabilities of your Ollama model
-- Voice input is multilingual through Whisper
+- Text conversation depends on the capabilities of the language model
+- Voice input: Russian and English through GigaAM v4. For other languages set `ALFRED_ASR_BACKEND` to `gigaam-multilingual` or `whisper-turbo`
 - Voice output follows OmniVoice language support
-- In active voice mode, Whisper sends each recognized utterance to the core. Decider decides from the utterance and recent conversation whether it is addressed to Alfred; no name or fixed command phrase is required. Ambiguous background speech is ignored.
+- In active voice mode, each complete recognized utterance is sent to the core. Decider decides from the utterance and recent conversation whether it is addressed to Alfred; no name or fixed command phrase is required. Ambiguous background speech is ignored.
 
 ## Requirements
 
 - Windows
 - Python 3.11
 - Ollama installed locally
-- NVIDIA GPU recommended for image generation
+- NVIDIA GPU; 16 GB of memory is recommended for the default models
 
 ## Installation
 
 Fastest Windows setup:
 
 ```powershell
-setup_alfred.bat
+setup.bat
 ```
 
 This installs Python dependencies, initializes submodules, and also installs Windows autostart for the lightweight knock listener.
@@ -95,8 +103,8 @@ Manual setup:
 1. Clone the repository with submodules.
 2. Create and activate a Python environment.
 3. Install the dependencies.
-4. Install and set up Ollama.
-5. Install the Python dependencies.
+4. Install Ollama and pull the main model.
+5. Run `setup_models.bat` to download the other models.
 
 Example:
 
@@ -107,7 +115,8 @@ git submodule update --init --recursive
 python -m venv .venv
 .venv\Scripts\activate
 pip install -U pip
-pip install ollama sounddevice soundfile numpy torch torchvision torchaudio "diffusers>=0.40,<0.41" transformers accelerate safetensors faster-whisper omnivoice silero av ctranslate2 triton-windows langdetect opencv-python comtypes pillow "decider-ai[gguf]"
+pip install ollama sounddevice soundfile numpy torch torchvision torchaudio "diffusers>=0.40,<0.41" transformers accelerate safetensors faster-whisper omnivoice silero av ctranslate2 triton-windows langdetect opencv-python comtypes pillow "decider-ai[gguf]" psutil
+setup_models.bat
 ```
 
 If you already cloned the repository without submodules, run:
@@ -171,7 +180,7 @@ On startup Alfred prints the detected OmniVoice-supported TTS languages so you c
 
 ## Lightweight Knock Listener
 
-The repository includes a separate lightweight background listener based on `faster-whisper` plus Silero VAD.
+The repository includes a separate lightweight background listener based on `faster-whisper` plus Silero VAD. An optional [hybrid mode](docs/alfred-2.0.md#wake-phrase) wakes Whisper only after a tiny detector hears the name "Alfred".
 
 - It is much lighter than the full Alfred stack because it does not load Ollama, OmniVoice, or image models
 - It uses a separate ASR model intended only for launch phrases
@@ -287,6 +296,8 @@ How it works:
 - The task is executed inside the current project directory
 - Alfred waits for completion and then speaks a very short final result sentence
 
+Codex can also help with other tasks on the computer. Alfred offers this when he cannot do something himself; see [Help from Codex](docs/alfred-2.0.md#help-from-codex).
+
 ## System Commands
 
 Assistant control:
@@ -306,11 +317,13 @@ Computer power commands:
 
 ## Configuration
 
-Useful environment variables:
+The settings added in version 2.0 are listed in [docs/alfred-2.0.md](docs/alfred-2.0.md#settings). `ALFRED_WHISPER_*` applies when Whisper is used, and `ALFRED_IMAGE_*` applies to Z-Image-Turbo.
+
+Other useful environment variables:
 
 - `ALFRED_OLLAMA_MODEL`
 - `ALFRED_DECIDER_MODEL` (default `Mapika/decider-4b-GGUF`)
-- `ALFRED_DECIDER_GGUF_FILE` (default `decider-4b-v2.1-Q4_K_M.gguf`; can be a local GGUF path)
+- `ALFRED_DECIDER_GGUF_FILE` (default `decider-4b-v3-Q4_K_M.gguf`; can be a local GGUF path)
 - `ALFRED_DECIDER_N_CTX` (default `4096`)
 - `ALFRED_OLLAMA_EXE`
 - `ALFRED_CODEX_EXE`

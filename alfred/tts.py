@@ -1,9 +1,13 @@
+import hashlib
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 import torch
 from omnivoice import OmniVoice
+from omnivoice.models.omnivoice import VoiceClonePrompt
 from omnivoice.utils.lang_map import LANG_IDS
 
 
@@ -43,6 +47,8 @@ class TTSConfig:
     reference_audio_path: str | None = None
     reference_text: str | None = None
     voice_instruct: str | None = None
+    num_step: int = 16
+    voice_cache_dir: str | None = None
 
 
 class TTSBackend(Protocol):
@@ -68,13 +74,33 @@ class OmniVoiceTTSBackend:
         self._session_reference_audio = None
         self._session_reference_text = "Hello, I am Alfred, your personal assistant."
         self._supported_languages = set(LANG_IDS)
+        self._num_step = max(1, config.num_step)
+        self._lock = threading.RLock()
 
     def supported_languages(self) -> list[str]:
         return sorted(self._supported_languages)
 
     def warmup(self) -> None:
+        with self._lock:
+            self._warmup()
+
+    def release(self) -> None:
+        """Park the model in system RAM while another job needs the GPU."""
+        with self._lock:
+            if self._model is not None and self._device.startswith("cuda"):
+                self._model.to("cpu")
+                torch.cuda.empty_cache()
+
+    def restore(self) -> None:
+        with self._lock:
+            if self._model is not None and self._device.startswith("cuda"):
+                self._model.to(self._device)
+
+    def _warmup(self) -> None:
         try:
             self._prepare_voice()
+            # The first speech after loading is very slow. A saved voice skips the one that used to happen here.
+            self._synthesize_once("Готов к работе.", "ru")
         except RuntimeError as exc:
             if self._device.startswith("cuda") and "cuda" in str(exc).lower():
                 print(f"[TTS] OmniVoice CUDA warmup failed: {exc}. Falling back to CPU.")
@@ -89,6 +115,14 @@ class OmniVoiceTTSBackend:
         if self._voice_clone_prompt is not None:
             return
         model = self._get_model()
+        cached = self._voice_cache_path()
+        if cached is not None and cached.is_file():
+            try:
+                self._voice_clone_prompt = VoiceClonePrompt.load(str(cached))
+                print("[TTS] Saved voice loaded.")
+                return
+            except Exception as exc:
+                print(f"[TTS] Saved voice is unusable and will be rebuilt: {exc}")
         if self._reference_audio_path:
             self._voice_clone_prompt = model.create_voice_clone_prompt(
                 ref_audio=self._reference_audio_path,
@@ -108,9 +142,29 @@ class OmniVoiceTTSBackend:
                 ref_audio=(torch.from_numpy(self._session_reference_audio), model.sampling_rate),
                 ref_text=self._session_reference_text,
             )
+        if cached is not None:
+            try:
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                self._voice_clone_prompt.save(str(cached))
+            except OSError as exc:
+                print(f"[TTS] Could not save the voice: {exc}")
         print("[TTS] Session voice locked.")
 
+    def _voice_cache_path(self) -> Path | None:
+        """One file per voice definition, so a changed reference or instruction makes a new voice."""
+        if not self.config.voice_cache_dir:
+            return None
+        identity = [self._reference_text, self._voice_instruct]
+        if self._reference_audio_path:
+            identity.append(hashlib.sha256(Path(self._reference_audio_path).read_bytes()).hexdigest())
+        digest = hashlib.sha256(repr(identity).encode("utf-8")).hexdigest()[:16]
+        return Path(self.config.voice_cache_dir) / f"voice-{digest}.pt"
+
     def synthesize(self, text: str, language: str):
+        with self._lock:
+            return self._synthesize(text, language)
+
+    def _synthesize(self, text: str, language: str):
         try:
             return self._synthesize_once(text, language)
         except RuntimeError as exc:
@@ -132,7 +186,7 @@ class OmniVoiceTTSBackend:
             voice_clone_prompt=self._voice_clone_prompt,
             speed=1.0,
             normalize_text=False,
-            num_step=16,
+            num_step=self._num_step,
         )
         audio = self._to_numpy_audio(result[0])
         return audio, model.sampling_rate

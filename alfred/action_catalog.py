@@ -35,14 +35,11 @@ def category_criteria() -> dict[str, str]:
     return {name: info["description"] for name, info in load_catalog()["categories"].items()}
 
 
-def action_help(category: str) -> str:
-    catalog = load_catalog()
-    action_ids = catalog["categories"][category]["actions"]
-    return "\n".join(
-        f"{name}: {catalog['actions'][name]['description']} Args: "
-        + json.dumps(catalog["actions"][name]["args"], ensure_ascii=False)
-        for name in action_ids
-    )
+@lru_cache(maxsize=1)
+def action_help() -> str:
+    """Every action with its arguments, for the planner."""
+    return "\n".join(f"{name}: {info['description']} Args: {json.dumps(info['args'], ensure_ascii=False)}"
+                     for name, info in load_catalog()["actions"].items())
 
 
 def confirmation_policy(action: str) -> str:

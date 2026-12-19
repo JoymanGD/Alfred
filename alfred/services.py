@@ -4,7 +4,8 @@ import time
 from io import BytesIO
 
 import torch
-from faster_whisper import WhisperModel
+
+from alfred.asr import ASRConfig, create_asr_backend
 
 
 class ModelServices:
@@ -178,25 +179,25 @@ class ModelServices:
                     print("[ZIT] Image-to-image pipeline ready using the loaded model.")
         return self._image_edit_pipe
 
+    def unload_image_pipes(self):
+        with self._image_lock:
+            self._image_pipe = None
+            self._image_edit_pipe = None
+            self._resolved_image_device = None
+
     def get_asr_model(self):
         if self._asr_model is None:
             with self._asr_lock:
                 if self._asr_model is None:
-                    print(f"[ASR] Loading Whisper model: {self.config.whisper_model}...")
-                    try:
-                        self._asr_model = WhisperModel(
-                            self.config.whisper_model,
-                            device="cuda",
-                            compute_type=self.config.whisper_compute_type,
-                        )
-                    except (RuntimeError, ValueError) as exc:
-                        print(f"[ASR] CUDA load failed: {exc}. Loading Whisper on CPU.")
-                        self._asr_model = WhisperModel(
-                            self.config.whisper_model,
-                            device="cpu",
-                            compute_type="int8",
-                        )
-                    print("[ASR] Whisper loaded.")
+                    self._asr_model = create_asr_backend(ASRConfig(
+                        backend=self.config.asr_backend,
+                        whisper_model=self.config.whisper_model,
+                        whisper_compute_type=self.config.whisper_compute_type,
+                        gigaam_quantization=self.config.asr_quantization,
+                        gigaam_language=self.config.asr_language,
+                        threads=self.config.asr_threads,
+                        hotwords=tuple(self.config.asr_hotwords),
+                    ))
         return self._asr_model
 
     def generate_image_payload(self, prompt: str):
