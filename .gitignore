@@ -11,6 +11,8 @@ edited-*.png
 .alfred_state/
 .local_services/
 logs/
+alfred_run.log
+alfred_plan.json
 knock_listener/alfred_knock_listener.log
 knock_listener/alfred_knock_listener.lock
 
